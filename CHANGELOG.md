@@ -30,6 +30,13 @@ you sign in from its Settings window.
   combo Windows can't register, such as two plain keys (`ctrl+a+b`). A combo
   another program already holds is reported when the tray starts or applies
   new settings.
+- **Android: the listener comes back by itself after an app update (#304).**
+  Installing a new version over an old one stopped the background listener,
+  and nothing started it again until a reboot or until you turned it off and
+  on. The home screen meanwhile still showed it as on. Now an update restarts
+  a listener that was on, opening the app restarts one that isn't running,
+  and the home screen shows the listener as on only when it's actually
+  running, or just got started.
 
 ## [1.5.1] - 2026-11-06
 
