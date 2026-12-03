@@ -21,9 +21,14 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      # Pinned to the Flutter the release APK is built with (#311). A floating
+      # `stable` turned `flutter analyze` red overnight when 3.50 deprecated
+      # `package:flutter/material.dart`; move to a new version by bumping this
+      # line, together with the local toolchain (#312 is the next such bump).
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.38.8
           cache: true
 
       - run: flutter pub get
