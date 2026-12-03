@@ -1,7 +1,7 @@
 name: like_spotify_mobile_app
 description: "Like the currently playing track with headset button patterns, on Spotify or YouTube Music. Cross-device like counters, archive playlist management, best promotion."
 publish_to: 'none'
-version: 1.5.1+7
+version: 1.6.0+8
 
 environment:
   sdk: ^3.10.7
