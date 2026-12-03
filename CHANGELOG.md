@@ -13,6 +13,12 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop (Windows): a Restart item in the tray menu (#309).** Until now
+  the only way to get a misbehaving tray back was Quit, then finding the
+  app again in the Start menu.
+
 ### Fixed
 
 - **Desktop (Windows): the hotkeys no longer go dead after hours of running
