@@ -6,12 +6,11 @@ import android.content.Intent
 
 class BootCompletedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_LOCKED_BOOT_COMPLETED) {
-            return
-        }
+        // Boot, and an in-place update of this app (#304): both leave the
+        // listener off while the saved flag still says on.
         val prefs = context.getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean(AppConstants.KEY_SERVICE_ENABLED, false)
-        if (!enabled) {
+        if (!ListenerResume.shouldResumeOn(intent.action, enabled)) {
             return
         }
         val serviceIntent = Intent(context, MediaButtonForegroundService::class.java).apply {
