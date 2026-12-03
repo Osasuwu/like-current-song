@@ -722,15 +722,16 @@ class SettingsWindow:
 
 
 def _keyboard_problems(s: model.Settings) -> list[str]:
-    """Ask the `keyboard` library (the real parser) about each hotkey.
+    """Ask the real parser about each hotkey: on Windows the one the tray
+    registers with (`RegisterHotKey`, #309), then the `keyboard` library.
 
     Best effort: if `keyboard` can't load on this platform the syntactic
-    check in `model.validate` is all we get.
+    check in `model.validate` is all we get there.
     """
     try:
         import keyboard
     except Exception:
-        return []
+        keyboard = None
     combos = [("Like hotkey", s.hotkey)]
     if s.remove_hotkey.strip():
         combos.append(("Discard hotkey", s.remove_hotkey))
@@ -738,6 +739,16 @@ def _keyboard_problems(s: model.Settings) -> list[str]:
         combos.append(("Undo hotkey", s.undo_hotkey))
     problems = []
     for label, combo in combos:
+        if sys.platform == "win32":
+            from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import parse_combo
+
+            try:
+                parse_combo(combo)
+            except ValueError as e:
+                problems.append(f"{label} '{combo}' can't be a Windows hotkey ({e}).")
+                continue
+        if keyboard is None:
+            continue
         try:
             keyboard.parse_hotkey(combo)
         except ValueError as e:

@@ -1,15 +1,18 @@
 """Tray-hotkey Trigger — default flavor.
 
-Global keyboard hotkey emits a like intent. The hotkey callback fires on
-the `keyboard` library's worker thread; we schedule the async emit on the
-host's event loop via `run_coroutine_threadsafe`.
+Global keyboard hotkey emits a like intent. The callback fires on a hotkey
+thread; we schedule the async emit on the host's event loop via
+`run_coroutine_threadsafe`.
+
+On Windows the combo is registered with `RegisterHotKey` (`win_hotkeys`),
+which Windows cannot silently drop. Elsewhere the `keyboard` library's
+low-level hook is still the way in (#309).
 """
 
 from __future__ import annotations
 
 import asyncio
-
-import keyboard
+import sys
 
 from like_spotify.core.trigger import EmitFn, Trigger
 
@@ -33,20 +36,36 @@ class TrayHotkeyTrigger(Trigger):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._emit: EmitFn | None = None
         self._registered = False
+        self._handle = None  # win_hotkeys.Hotkey on Windows
 
     async def start(self, emit: EmitFn) -> None:
         self._loop = asyncio.get_running_loop()
         self._emit = emit
-        keyboard.add_hotkey(self.hotkey, self._on_hotkey, suppress=False)
+        if sys.platform == "win32":
+            from . import win_hotkeys
+
+            self._handle = win_hotkeys.register(self.hotkey, self._on_hotkey)
+        else:
+            import keyboard
+
+            keyboard.add_hotkey(self.hotkey, self._on_hotkey, suppress=False)
         self._registered = True
 
     async def stop(self) -> None:
         if not self._registered:
             return
-        try:
-            keyboard.remove_hotkey(self.hotkey)
-        except (KeyError, ValueError):
-            pass
+        if self._handle is not None:
+            from . import win_hotkeys
+
+            win_hotkeys.unregister(self._handle)
+            self._handle = None
+        else:
+            import keyboard
+
+            try:
+                keyboard.remove_hotkey(self.hotkey)
+            except (KeyError, ValueError):
+                pass
         self._registered = False
 
     def _on_hotkey(self) -> None:
