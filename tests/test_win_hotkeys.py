@@ -148,3 +148,10 @@ def test_tray_trigger_presses_reach_emit_and_stop_releases_the_combo() -> None:
         wh.unregister(wh.register(FREE, lambda: None))
 
     asyncio.run(scenario())
+
+
+def test_same_hotkey_ignores_modifier_order_and_case() -> None:
+    from like_spotify.extensions.tray_hotkey_trigger import same_hotkey
+
+    assert same_hotkey("ctrl+alt+w", "Alt+Ctrl+W")
+    assert not same_hotkey("ctrl+alt+w", "ctrl+shift+w")

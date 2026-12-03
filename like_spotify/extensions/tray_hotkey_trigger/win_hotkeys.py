@@ -110,6 +110,10 @@ def parse_combo(combo: str) -> tuple[int, int]:
     return mods, vk
 
 
+class HotkeyTaken(OSError):
+    """Windows refused the combo because something already holds it."""
+
+
 class Hotkey:
     """A registered combo; pass it back to `unregister`."""
 
@@ -152,17 +156,20 @@ class _Loop:
         self._tid = 0
         ready = threading.Event()
         threading.Thread(target=self._run, args=(ready,), name="win-hotkeys", daemon=True).start()
-        ready.wait()
+        if not ready.wait(_REGISTER_TIMEOUT_S) or not self._tid:
+            raise OSError("the hotkey thread did not start")
 
     # ── loop thread ────────────────────────────────────────────────────
 
     def _run(self, ready: threading.Event) -> None:
         msg = self._wintypes.MSG()
-        # A thread has no message queue until it touches one; make it now so
-        # PostThreadMessage from other threads can't fail before the loop starts.
-        self._user32.PeekMessageW(self._ctypes.byref(msg), None, 0, 0, 0)
-        self._tid = self._kernel32.GetCurrentThreadId()
-        ready.set()
+        try:
+            # A thread has no message queue until it touches one; make it now so
+            # PostThreadMessage from other threads can't fail before the loop starts.
+            self._user32.PeekMessageW(self._ctypes.byref(msg), None, 0, 0, 0)
+            self._tid = self._kernel32.GetCurrentThreadId()
+        finally:
+            ready.set()  # a failed start must not leave the creator waiting
         while self._user32.GetMessageW(self._ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == _WM_HOTKEY:
                 callback = self._callbacks.get(int(msg.wParam))
@@ -182,6 +189,8 @@ class _Loop:
                 work, fut = self._requests.get_nowait()
             except queue.Empty:
                 return
+            if not fut.set_running_or_notify_cancel():
+                continue  # the caller gave up waiting; don't act behind its back
             try:
                 fut.set_result(work())
             except BaseException as e:  # noqa: BLE001 — handed to the caller
@@ -193,7 +202,7 @@ class _Loop:
         if not self._user32.RegisterHotKey(None, hotkey_id, mods | MOD_NOREPEAT, vk):
             err = self._ctypes.get_last_error()
             if err == 1409:  # ERROR_HOTKEY_ALREADY_REGISTERED
-                raise OSError(err, f"hotkey {combo.upper()} is already used by another program")
+                raise HotkeyTaken(err, f"hotkey {combo.upper()} is already used by another program")
             raise OSError(err, f"Windows refused hotkey {combo.upper()} (error {err})")
         self._callbacks[hotkey_id] = callback
         return Hotkey(hotkey_id, combo)
@@ -204,12 +213,26 @@ class _Loop:
 
     # ── any thread ─────────────────────────────────────────────────────
 
-    def call(self, work: Callable[[], object]) -> object:
+    def call(self, work: Callable[[], object], *, cancel_on_timeout: bool) -> object:
+        """Run `work` on the loop thread and return its result.
+
+        Requests run in order, so an unregister queued before a register of
+        the same combo frees it first. On a timeout, a register is withdrawn
+        if it hasn't run yet (else nobody would hold the handle to free it);
+        an unregister stays queued, since it must still happen.
+        """
         fut: Future = Future()
         self._requests.put((work, fut))
         if not self._user32.PostThreadMessageW(self._tid, _WM_APP_WAKE, 0, 0):
             raise OSError(self._ctypes.get_last_error(), "hotkey thread is not running")
-        return fut.result(timeout=_REGISTER_TIMEOUT_S)
+        try:
+            return fut.result(timeout=_REGISTER_TIMEOUT_S)
+        except TimeoutError:
+            if cancel_on_timeout and fut.cancel():
+                raise
+            if cancel_on_timeout:
+                return fut.result()  # already running: it finishes promptly
+            raise
 
     def post_hotkey(self, hotkey_id: int) -> None:
         self._user32.PostThreadMessageW(self._tid, _WM_HOTKEY, hotkey_id, 0)
@@ -233,16 +256,19 @@ def register(combo: str, callback: Callable[[], None]) -> Hotkey:
     """Register `combo` system-wide; `callback` runs on the hotkey thread.
 
     Raises `ValueError` for a combo RegisterHotKey can't express and
-    `OSError` when Windows refuses it (another program holds it).
+    `HotkeyTaken` when another program holds it, `OSError` for any other
+    refusal.
     """
     parse_combo(combo)  # fail fast, on the caller's thread
     loop = _get_loop()
-    return loop.call(lambda: loop._do_register(combo, callback))  # type: ignore[return-value]
+    return loop.call(  # type: ignore[return-value]
+        lambda: loop._do_register(combo, callback), cancel_on_timeout=True
+    )
 
 
 def unregister(hk: Hotkey) -> None:
     loop = _get_loop()
-    loop.call(lambda: loop._do_unregister(hk))
+    loop.call(lambda: loop._do_unregister(hk), cancel_on_timeout=False)
 
 
 def simulate_press(hk: Hotkey) -> None:

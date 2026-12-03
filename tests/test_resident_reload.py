@@ -517,3 +517,53 @@ def test_stub_settings_flag_opens_window(monkeypatch) -> None:
     monkeypatch.setattr(settings_pkg, "run", lambda **kw: calls.append(kw) or 0)
     assert _stub.main(["--settings"]) == 0
     assert calls == [{"from_tray": False}]
+
+
+# ── a combo another program holds (#309) ───────────────────────────────
+
+
+class _TakenTrigger(_FakeTrigger):
+    async def start(self, emit) -> None:
+        from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
+
+        raise HotkeyTaken(1409, f"hotkey {self.hotkey.upper()} is already used by another program")
+
+
+def test_discard_on_the_like_combo_in_another_order_is_not_registered(env) -> None:
+    """Windows compares (modifiers, key): `Alt+Ctrl+W` is the like combo."""
+    cfg = _cfg("ctrl+alt+w", archive="W", remove="Alt+Ctrl+W")
+    assert not resident._build_wiring(cfg, _Volume(), make_trigger=env["make_trigger"]).discard_enabled
+
+
+def test_startup_keeps_the_tray_when_a_combo_is_taken(env, monkeypatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(resident, "_msgbox", lambda text, **kw: shown.append(text))
+    mk = lambda *, hotkey: _TakenTrigger(hotkey, env["log"])  # noqa: E731
+    wiring = resident._build_wiring(_cfg("ctrl+alt+w"), _Volume(), make_trigger=mk)
+    rt = resident._HostRuntime(env["loop"], _Volume(), wiring, make_trigger=mk)
+
+    assert resident._start_or_report(rt) is False  # no raise: the tray stays up
+    (text,) = shown
+    assert "CTRL+ALT+W" in text and "Settings" in text
+
+
+def test_reload_on_a_taken_combo_asks_for_another_combo_not_a_restart(monkeypatch) -> None:
+    from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
+
+    shown: list[str] = []
+    monkeypatch.setattr(resident, "_msgbox", lambda text, **kw: shown.append(text))
+    monkeypatch.setattr(resident, "_ask_yes_no", lambda *a, **kw: pytest.fail("restart offered"))
+    restarted: list[bool] = []
+
+    resident._report_reload_error(
+        HotkeyTaken(1409, "hotkey CTRL+ALT+Q is already used by another program"),
+        restart=lambda: restarted.append(True),
+    )
+    assert restarted == [] and "CTRL+ALT+Q" in shown[0]
+
+
+def test_reload_on_another_error_still_offers_the_restart(monkeypatch) -> None:
+    monkeypatch.setattr(resident, "_ask_yes_no", lambda *a, **kw: True)
+    restarted: list[bool] = []
+    resident._report_reload_error(RuntimeError("boom"), restart=lambda: restarted.append(True))
+    assert restarted == [True]

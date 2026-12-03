@@ -20,9 +20,17 @@ DEFAULT_HOTKEY = "ctrl+shift+alt+w"
 
 
 def same_hotkey(a: str, b: str) -> bool:
-    """True when two combos name the same keys: case and the spaces around
-    '+' do not matter. Two triggers on one combo would both fire on every
-    press, so every place that accepts a hotkey refuses a duplicate."""
+    """True when two combos name the same keys: case, the spaces around
+    '+' and the order of the modifiers do not matter, as for Windows, which
+    compares (modifiers, key) (#309). Two triggers on one combo would both
+    fire on every press, or the second would fail to register, so every
+    place that accepts a hotkey refuses a duplicate."""
+    from .win_hotkeys import parse_combo
+
+    try:
+        return parse_combo(a) == parse_combo(b)
+    except ValueError:
+        pass
 
     def norm(combo: str) -> str:
         return "+".join(part.strip().lower() for part in combo.strip().split("+"))
@@ -44,7 +52,11 @@ class TrayHotkeyTrigger(Trigger):
         if sys.platform == "win32":
             from . import win_hotkeys
 
-            self._handle = win_hotkeys.register(self.hotkey, self._on_hotkey)
+            # Off the event loop: the round trip to the hotkey thread must
+            # not stall a like that is running on it.
+            self._handle = await asyncio.to_thread(
+                win_hotkeys.register, self.hotkey, self._on_hotkey
+            )
         else:
             import keyboard
 
@@ -57,8 +69,8 @@ class TrayHotkeyTrigger(Trigger):
         if self._handle is not None:
             from . import win_hotkeys
 
-            win_hotkeys.unregister(self._handle)
-            self._handle = None
+            handle, self._handle = self._handle, None
+            await asyncio.to_thread(win_hotkeys.unregister, handle)
         else:
             import keyboard
 

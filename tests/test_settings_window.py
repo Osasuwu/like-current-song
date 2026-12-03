@@ -109,15 +109,17 @@ def test_keyboard_check_covers_the_undo_hotkey(monkeypatch) -> None:
 
     from like_spotify.hosts.settings import model
 
+    # A combo the Windows parser accepts, so on Windows too the check gets
+    # as far as the `keyboard` library (#309).
     def parse_hotkey(combo):
-        if combo == "bogus":
+        if combo == "ctrl+alt+y":
             raise ValueError("unknown key")
 
     monkeypatch.setitem(sys.modules, "keyboard", types.SimpleNamespace(parse_hotkey=parse_hotkey))
-    s = model.Settings(undo_hotkey="bogus")
+    s = model.Settings(undo_hotkey="ctrl+alt+y")
 
     (problem,) = window._keyboard_problems(s)
-    assert problem.startswith("Undo hotkey 'bogus'")
+    assert problem.startswith("Undo hotkey 'ctrl+alt+y'")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the tray registers via RegisterHotKey on Windows")
