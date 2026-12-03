@@ -47,7 +47,11 @@ jobs:
     # The dispatch path (untrusted PRs) runs inside the `untrusted-review`
     # environment so its secrets and required reviewers are scoped separately.
     environment: ${{ github.event_name == 'workflow_dispatch' && 'untrusted-review' || '' }}
-    runs-on: ubuntu-latest
+    # Pinned, not `ubuntu-latest` (#315): on ubuntu-26.04 the CLI's seccomp
+    # helper is refused its nested user namespace, every sandboxed Bash call
+    # fails, and "Check the sandbox ran" fails the gate on every PR. Move only
+    # with the canary (review-sandbox-canary.yml) green on the new image.
+    runs-on: ubuntu-24.04
     # Read-only, and no `id-token`: the reviewer's `gh` runs on this job token
     # (`github_token` below), so a write it is talked into fails at the API
     # whatever the command spelling. Without `github_token` the action would
