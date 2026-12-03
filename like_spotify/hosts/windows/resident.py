@@ -29,6 +29,8 @@ from like_spotify.extensions.tray_hotkey_trigger import (
     same_hotkey,
 )
 
+from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
+
 from .. import _common, _setup
 from .._stub import CliFeedback
 from . import tray
@@ -379,7 +381,7 @@ def _build_wiring(cfg: dict, feedback, *, make_trigger=make_tray_hotkey_trigger)
     discard_pipeline = _common.build_discard_pipeline(
         cfg, provider, feedback, destination
     )
-    discard_enabled = discard_pipeline is not None and remove_hotkey != hotkey
+    discard_enabled = discard_pipeline is not None and not same_hotkey(remove_hotkey, hotkey)
 
     # ── Third hotkey: undo the last like (#270) ───────────────────────────
     # Skipped on a combo the like or the discard hotkey already uses: one
@@ -562,7 +564,7 @@ class _HostRuntime:
 # interpreter + mainloop; running Tk on a side thread of this process
 # invites "Tcl_AsyncDelete: async handler deleted by the wrong thread"
 # crashes, and a Tk crash would take the hotkeys down with it. A separate
-# process can't block or crash the tray, keeps the keyboard hooks
+# process can't block or crash the tray, keeps the hotkeys
 # untouched, and needs no Tk in the resident process at all. The tray
 # learns about a save by comparing config.json before/after.
 
@@ -574,10 +576,23 @@ def _self_command(*args: str) -> list[str]:
     return [sys.executable, "-m", "like_spotify", *args]
 
 
-def _spawn(argv: list[str]) -> subprocess.Popen:
+def _spawn(argv: list[str], env: dict[str, str] | None = None) -> subprocess.Popen:
     return subprocess.Popen(
-        argv, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True
+        argv, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True, env=env
     )
+
+
+def _spawn_restart():
+    """Launch a fresh tray that outlives this one.
+
+    The onefile exe unpacks itself to a temp folder, and a copy it launches
+    shares that folder unless PyInstaller is told the copy is independent;
+    this process deletes the folder as it exits, which would pull the files
+    out from under the new tray (#309). The Settings child may share: the
+    tray outlives it.
+    """
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    return _spawn(_self_command(), env=env)
 
 
 def _config_snapshot() -> bytes | None:
@@ -644,6 +659,45 @@ def _offer_settings(problem: str, title: str) -> bool:
 # ── Resident host ──────────────────────────────────────────────────────
 
 
+def _start_or_report(runtime: _HostRuntime) -> bool:
+    """Start the hotkeys; on a combo another program holds, say so and
+    keep the tray up without them (#309). The tray menu still likes, and
+    Settings… can pick another combo, which a save then applies live."""
+    try:
+        runtime.start()
+        return True
+    except HotkeyTaken as e:
+        _log(f"hotkeys not registered: {e.strerror}")
+        _msgbox(
+            f"The {e.strerror}, so Like Current Song's hotkeys are off for now.\n\n"
+            "The tray menu still works. Pick another combo in Settings… and "
+            "save to turn the hotkeys back on.",
+            title="Like Current Song — hotkey taken",
+            icon=0x30,
+        )
+        return False
+
+
+def _report_reload_error(e: BaseException, *, restart) -> None:
+    """A settings save the running tray couldn't apply. A combo another
+    program holds would fail a restart the same way, so that case asks for
+    another combo instead of offering one (#309)."""
+    if isinstance(e, HotkeyTaken):
+        _msgbox(
+            f"Settings saved, but the {e.strerror}. The tray keeps your "
+            "previous hotkeys; pick another combo in Settings….",
+            title="Like Current Song — hotkey taken",
+            icon=0x30,
+        )
+        return
+    if _ask_yes_no(
+        "Settings saved, but the running tray couldn't switch to them "
+        f"({e}).\n\nA restart is needed. Restart Like Current Song now?",
+        title="Like Current Song — restart needed",
+    ):
+        restart()
+
+
 def _run_resident_host() -> int:
     feedback = None
     while True:
@@ -683,7 +737,7 @@ def _run_resident_host() -> int:
     loop = asyncio.new_event_loop()
     threading.Thread(target=loop.run_forever, daemon=True).start()
     runtime = _HostRuntime(loop, feedback, wiring)
-    runtime.start()
+    _start_or_report(runtime)
     icon = None  # built below; callbacks only fire once it runs
 
     def shutdown() -> None:
@@ -695,7 +749,7 @@ def _run_resident_host() -> int:
         runtime.stop()
         _release_single_instance(mutex)  # let the new process take the mutex
         try:
-            _spawn(_self_command())
+            _spawn_restart()
         except OSError as e:
             _msgbox(f"Couldn't restart Like Current Song: {e}\n\nStart it again from the Start menu.")
         loop.call_soon_threadsafe(loop.stop)
@@ -717,12 +771,7 @@ def _run_resident_host() -> int:
             import traceback
 
             _log("live settings reload failed:\n" + traceback.format_exc())
-            if _ask_yes_no(
-                "Settings saved, but the running tray couldn't switch to them "
-                f"({e}).\n\nA restart is needed. Restart Like Current Song now?",
-                title="Like Current Song — restart needed",
-            ):
-                restart()
+            _report_reload_error(e, restart=restart)
             return
         icon.title = tray.icon_title(runtime.wiring.hotkey)
         icon.update_menu()
@@ -763,6 +812,7 @@ def _run_resident_host() -> int:
         on_settings=on_settings,
         on_toggle_autostart=on_toggle_autostart,
         on_open_log=on_open_log,
+        on_restart=lambda _icon, _item: restart(),
         on_quit=lambda _icon, _item: shutdown(),
     )
     runtime.on_menu_change = icon.update_menu

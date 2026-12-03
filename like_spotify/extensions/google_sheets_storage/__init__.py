@@ -163,7 +163,7 @@ class GoogleSheetsStorage(Storage):
         # above are only touched under it.
         #
         # Two increments really can overlap: `TrayHotkeyTrigger._on_hotkey`
-        # fires on the `keyboard` library's worker thread and schedules the
+        # fires on the hotkey thread (#309) and schedules the
         # emit with `asyncio.run_coroutine_threadsafe(...)` *without waiting
         # on the future*, so each press starts an independent
         # `pipeline.run_once()`; those coroutines interleave at every await,

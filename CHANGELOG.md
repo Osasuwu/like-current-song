@@ -13,6 +13,24 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop (Windows): a Restart item in the tray menu (#309).** Until now
+  the only way to get a misbehaving tray back was Quit, then finding the
+  app again in the Start menu.
+
+### Fixed
+
+- **Desktop (Windows): the hotkeys no longer go dead after hours of running
+  (#309).** They used to reach the app through a low-level keyboard hook,
+  which Windows silently removes when the app answers a key press too
+  slowly. The tray kept running, but no hotkey did anything until you quit
+  and restarted it. The hotkeys are now registered with Windows directly
+  (`RegisterHotKey`), which Windows never drops. Settings now refuses a
+  combo Windows can't register, such as two plain keys (`ctrl+a+b`). A combo
+  another program already holds is reported when the tray starts or applies
+  new settings.
+
 ## [1.5.1] - 2026-11-06
 
 The Android trigger window can go up to 2000 ms again, for Bluetooth

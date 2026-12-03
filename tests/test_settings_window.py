@@ -3,6 +3,7 @@ layout. Everything else in the window is covered through the model."""
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -108,12 +109,29 @@ def test_keyboard_check_covers_the_undo_hotkey(monkeypatch) -> None:
 
     from like_spotify.hosts.settings import model
 
+    # A combo the Windows parser accepts, so on Windows too the check gets
+    # as far as the `keyboard` library (#309).
     def parse_hotkey(combo):
-        if combo == "bogus":
+        if combo == "ctrl+alt+y":
             raise ValueError("unknown key")
 
     monkeypatch.setitem(sys.modules, "keyboard", types.SimpleNamespace(parse_hotkey=parse_hotkey))
-    s = model.Settings(undo_hotkey="bogus")
+    s = model.Settings(undo_hotkey="ctrl+alt+y")
 
     (problem,) = window._keyboard_problems(s)
-    assert problem.startswith("Undo hotkey 'bogus'")
+    assert problem.startswith("Undo hotkey 'ctrl+alt+y'")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the tray registers via RegisterHotKey on Windows")
+def test_keyboard_check_refuses_a_combo_the_tray_cannot_register(monkeypatch) -> None:
+    """`keyboard` accepts two plain keys, RegisterHotKey doesn't (#309): the
+    window must refuse it at save, not leave the tray to fail on reload."""
+    import types
+
+    from like_spotify.hosts.settings import model
+
+    monkeypatch.setitem(sys.modules, "keyboard", types.SimpleNamespace(parse_hotkey=lambda c: None))
+    s = model.Settings(hotkey="ctrl+a+b")
+
+    (problem,) = window._keyboard_problems(s)
+    assert problem.startswith("Like hotkey 'ctrl+a+b'")

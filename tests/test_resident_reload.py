@@ -423,6 +423,7 @@ def test_tray_undo_item_is_enabled_only_inside_the_window(monkeypatch) -> None:
         on_settings=noop,
         on_toggle_autostart=noop,
         on_open_log=noop,
+        on_restart=noop,
         on_quit=noop,
     )
 
@@ -432,6 +433,58 @@ def test_tray_undo_item_is_enabled_only_inside_the_window(monkeypatch) -> None:
     assert item.kw["enabled"](item) is True
     item.action(None, item)
     assert undone == [1]
+
+
+def test_tray_restart_item_runs_the_restart(monkeypatch) -> None:
+    """A Restart item next to Quit (#309): quitting and finding the exe
+    again was the only way back when the tray misbehaved."""
+    import sys
+    import types
+
+    items: list = []
+
+    class MenuItem:
+        def __init__(self, text, action=None, **kw) -> None:
+            self.text, self.action = text, action
+            items.append(self)
+
+    class Menu:
+        SEPARATOR = object()
+
+        def __init__(self, *entries) -> None:
+            self.entries = entries
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pystray",
+        types.SimpleNamespace(MenuItem=MenuItem, Menu=Menu, Icon=lambda **kw: None),
+    )
+    from like_spotify.hosts.windows import tray
+
+    restarted: list = []
+
+    def noop(*_a) -> None:
+        pass
+
+    tray.build_icon(
+        feedback=types.SimpleNamespace(default_icon=None, attach=noop),
+        state=lambda: ("ctrl+alt+l", False, None, ""),
+        on_like=noop,
+        on_discard=noop,
+        on_undo=noop,
+        undo_available=lambda: False,
+        on_settings=noop,
+        on_toggle_autostart=noop,
+        on_open_log=noop,
+        on_restart=lambda _icon, _item: restarted.append(1),
+        on_quit=noop,
+    )
+
+    texts = [i.text for i in items]
+    assert texts.index("Restart") == texts.index("Quit") - 1
+    (item,) = [i for i in items if i.text == "Restart"]
+    item.action(None, item)
+    assert restarted == [1]
 
 
 # ── Settings launcher ──────────────────────────────────────────────────
@@ -517,3 +570,65 @@ def test_stub_settings_flag_opens_window(monkeypatch) -> None:
     monkeypatch.setattr(settings_pkg, "run", lambda **kw: calls.append(kw) or 0)
     assert _stub.main(["--settings"]) == 0
     assert calls == [{"from_tray": False}]
+
+
+# ── a combo another program holds (#309) ───────────────────────────────
+
+
+class _TakenTrigger(_FakeTrigger):
+    async def start(self, emit) -> None:
+        from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
+
+        raise HotkeyTaken(1409, f"hotkey {self.hotkey.upper()} is already used by another program")
+
+
+def test_discard_on_the_like_combo_in_another_order_is_not_registered(env) -> None:
+    """Windows compares (modifiers, key): `Alt+Ctrl+W` is the like combo."""
+    cfg = _cfg("ctrl+alt+w", archive="W", remove="Alt+Ctrl+W")
+    assert not resident._build_wiring(cfg, _Volume(), make_trigger=env["make_trigger"]).discard_enabled
+
+
+def test_startup_keeps_the_tray_when_a_combo_is_taken(env, monkeypatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(resident, "_msgbox", lambda text, **kw: shown.append(text))
+    mk = lambda *, hotkey: _TakenTrigger(hotkey, env["log"])  # noqa: E731
+    wiring = resident._build_wiring(_cfg("ctrl+alt+w"), _Volume(), make_trigger=mk)
+    rt = resident._HostRuntime(env["loop"], _Volume(), wiring, make_trigger=mk)
+
+    assert resident._start_or_report(rt) is False  # no raise: the tray stays up
+    (text,) = shown
+    assert "CTRL+ALT+W" in text and "Settings" in text
+
+
+def test_reload_on_a_taken_combo_asks_for_another_combo_not_a_restart(monkeypatch) -> None:
+    from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
+
+    shown: list[str] = []
+    monkeypatch.setattr(resident, "_msgbox", lambda text, **kw: shown.append(text))
+    monkeypatch.setattr(resident, "_ask_yes_no", lambda *a, **kw: pytest.fail("restart offered"))
+    restarted: list[bool] = []
+
+    resident._report_reload_error(
+        HotkeyTaken(1409, "hotkey CTRL+ALT+Q is already used by another program"),
+        restart=lambda: restarted.append(True),
+    )
+    assert restarted == [] and "CTRL+ALT+Q" in shown[0]
+
+
+def test_reload_on_another_error_still_offers_the_restart(monkeypatch) -> None:
+    monkeypatch.setattr(resident, "_ask_yes_no", lambda *a, **kw: True)
+    restarted: list[bool] = []
+    resident._report_reload_error(RuntimeError("boom"), restart=lambda: restarted.append(True))
+    assert restarted == [True]
+
+
+def test_restart_launches_an_independent_copy(monkeypatch) -> None:
+    """A onefile exe re-launching itself shares its unpack folder unless told
+    otherwise, and the old process deletes that folder as it exits; the
+    restarted tray must unpack its own (#309)."""
+    seen: list = []
+    monkeypatch.setattr(resident, "_spawn", lambda argv, **kw: seen.append((argv, kw)))
+    resident._spawn_restart()
+    ((argv, kw),) = seen
+    assert argv == resident._self_command()
+    assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

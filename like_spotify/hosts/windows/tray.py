@@ -33,6 +33,7 @@ def build_icon(
     on_settings: Callable,
     on_toggle_autostart: Callable,
     on_open_log: Callable,
+    on_restart: Callable,
     on_quit: Callable,
 ):
     """Build the resident host's pystray.Icon and attach `feedback` to it.
@@ -69,6 +70,7 @@ def build_icon(
         ),
         pystray.MenuItem("Open log", on_open_log),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Restart", on_restart),
         pystray.MenuItem("Quit", on_quit),
     )
 
