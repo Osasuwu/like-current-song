@@ -34,7 +34,8 @@ jobs:
     concurrency:
       group: review-sandbox-canary-holds-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    # Same image as the reviewer (code-review.yml, #315).
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -197,7 +198,7 @@ jobs:
     concurrency:
       group: review-sandbox-canary-required-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
