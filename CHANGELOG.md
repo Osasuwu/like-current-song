@@ -13,6 +13,12 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-03
+
+Desktop hotkeys that no longer go dead after hours of running, a Restart
+item in the tray, and an Android listener that comes back by itself after an
+app update.
+
 ### Added
 
 - **Desktop (Windows): a Restart item in the tray menu (#309).** Until now
@@ -1210,7 +1216,8 @@ First tagged release.
   via `trigger.feedback_volume` in `~/.like_spotify/config.json`.
 - Matching Android feedback-volume setting in the Trigger configuration screen.
 
-[Unreleased]: https://github.com/Osasuwu/like-current-song/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/Osasuwu/like-current-song/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Osasuwu/like-current-song/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/Osasuwu/like-current-song/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Osasuwu/like-current-song/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Osasuwu/like-current-song/compare/v1.3.1...v1.4.0
