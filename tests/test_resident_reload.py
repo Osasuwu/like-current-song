@@ -423,6 +423,7 @@ def test_tray_undo_item_is_enabled_only_inside_the_window(monkeypatch) -> None:
         on_settings=noop,
         on_toggle_autostart=noop,
         on_open_log=noop,
+        on_restart=noop,
         on_quit=noop,
     )
 
@@ -432,6 +433,58 @@ def test_tray_undo_item_is_enabled_only_inside_the_window(monkeypatch) -> None:
     assert item.kw["enabled"](item) is True
     item.action(None, item)
     assert undone == [1]
+
+
+def test_tray_restart_item_runs_the_restart(monkeypatch) -> None:
+    """A Restart item next to Quit (#309): quitting and finding the exe
+    again was the only way back when the tray misbehaved."""
+    import sys
+    import types
+
+    items: list = []
+
+    class MenuItem:
+        def __init__(self, text, action=None, **kw) -> None:
+            self.text, self.action = text, action
+            items.append(self)
+
+    class Menu:
+        SEPARATOR = object()
+
+        def __init__(self, *entries) -> None:
+            self.entries = entries
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pystray",
+        types.SimpleNamespace(MenuItem=MenuItem, Menu=Menu, Icon=lambda **kw: None),
+    )
+    from like_spotify.hosts.windows import tray
+
+    restarted: list = []
+
+    def noop(*_a) -> None:
+        pass
+
+    tray.build_icon(
+        feedback=types.SimpleNamespace(default_icon=None, attach=noop),
+        state=lambda: ("ctrl+alt+l", False, None, ""),
+        on_like=noop,
+        on_discard=noop,
+        on_undo=noop,
+        undo_available=lambda: False,
+        on_settings=noop,
+        on_toggle_autostart=noop,
+        on_open_log=noop,
+        on_restart=lambda _icon, _item: restarted.append(1),
+        on_quit=noop,
+    )
+
+    texts = [i.text for i in items]
+    assert texts.index("Restart") == texts.index("Quit") - 1
+    (item,) = [i for i in items if i.text == "Restart"]
+    item.action(None, item)
+    assert restarted == [1]
 
 
 # ── Settings launcher ──────────────────────────────────────────────────
@@ -567,3 +620,15 @@ def test_reload_on_another_error_still_offers_the_restart(monkeypatch) -> None:
     restarted: list[bool] = []
     resident._report_reload_error(RuntimeError("boom"), restart=lambda: restarted.append(True))
     assert restarted == [True]
+
+
+def test_restart_launches_an_independent_copy(monkeypatch) -> None:
+    """A onefile exe re-launching itself shares its unpack folder unless told
+    otherwise, and the old process deletes that folder as it exits; the
+    restarted tray must unpack its own (#309)."""
+    seen: list = []
+    monkeypatch.setattr(resident, "_spawn", lambda argv, **kw: seen.append((argv, kw)))
+    resident._spawn_restart()
+    ((argv, kw),) = seen
+    assert argv == resident._self_command()
+    assert kw["env"]["PYINSTALLER_RESET_ENVIRONMENT"] == "1"

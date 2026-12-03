@@ -576,10 +576,23 @@ def _self_command(*args: str) -> list[str]:
     return [sys.executable, "-m", "like_spotify", *args]
 
 
-def _spawn(argv: list[str]) -> subprocess.Popen:
+def _spawn(argv: list[str], env: dict[str, str] | None = None) -> subprocess.Popen:
     return subprocess.Popen(
-        argv, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True
+        argv, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), close_fds=True, env=env
     )
+
+
+def _spawn_restart():
+    """Launch a fresh tray that outlives this one.
+
+    The onefile exe unpacks itself to a temp folder, and a copy it launches
+    shares that folder unless PyInstaller is told the copy is independent;
+    this process deletes the folder as it exits, which would pull the files
+    out from under the new tray (#309). The Settings child may share: the
+    tray outlives it.
+    """
+    env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    return _spawn(_self_command(), env=env)
 
 
 def _config_snapshot() -> bytes | None:
@@ -736,7 +749,7 @@ def _run_resident_host() -> int:
         runtime.stop()
         _release_single_instance(mutex)  # let the new process take the mutex
         try:
-            _spawn(_self_command())
+            _spawn_restart()
         except OSError as e:
             _msgbox(f"Couldn't restart Like Current Song: {e}\n\nStart it again from the Start menu.")
         loop.call_soon_threadsafe(loop.stop)
@@ -799,6 +812,7 @@ def _run_resident_host() -> int:
         on_settings=on_settings,
         on_toggle_autostart=on_toggle_autostart,
         on_open_log=on_open_log,
+        on_restart=lambda _icon, _item: restart(),
         on_quit=lambda _icon, _item: shutdown(),
     )
     runtime.on_menu_change = icon.update_menu
