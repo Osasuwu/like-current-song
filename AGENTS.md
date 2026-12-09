@@ -178,16 +178,12 @@ Rules:
   green, the merge is a plain `gh pr merge --squash`, never `--auto`.
 - **Never push to `main`.** Branch and PR, always.
 - **`gh pr merge --admin` is the maintainer's alone**, run in a plain terminal, and only
-  when every other required check is green. It is sanctioned in exactly two cases:
-  (1) a *review-blind* PR, one the review workflow cannot review because it edits the
-  review workflow itself (the "Gate machinery" list in `CONTRIBUTING.md`:
-  `code-review.yml`, `code-gate-verdict.yml`, `code_gate_verdict.py`,
-  `.github/review-sandbox.json`, `.github/actions/**`); (2) a
-  *false-failing* gate, a bug in the gate and not in the PR, valid once per gate and with
-  a tracking issue linked in the merge comment
-  (`--body "admin-merge: review-blind|false-failing-gate, tracking #N"`).
-  A second admin-merge around the same gate means fix the gate; a gate that merely
-  inconveniences is not a case. Agents never run it: they stop and name the carve-out.
+  when every other required check is green. It is sanctioned in exactly one case: a
+  *review-blind* PR, one that touches the gate machinery (see "Gate machinery" in
+  `CONTRIBUTING.md`), after a review of the final SHA in a fresh session. It is the only
+  sanctioned bypass; a second admin-merge around the same gate means fix the gate, and a
+  gate that merely inconveniences is not a case. Agents never run it: they stop and name
+  the carve-out.
 - A gate that cannot run is not a gate that passed: mark such a PR review-blind instead of
   treating a missing review as a pass.
 
