@@ -171,15 +171,18 @@ Rules:
 
 - **Drafts are the manual hold.** GitHub will not merge a draft; keep a PR in draft while
   a person's attention is owed. Mark it ready only when it is content-complete.
-- **A HIGH or CRITICAL `Risk:` PR gets the `waiting-human-review` label at creation** and
-  is merged only by the maintainer. Only a human removes that label.
+- **A PR whose Risk Assessment is HIGH or CRITICAL gets the `waiting-human-review` label
+  at creation** (applied by the author; no check applies it) and is merged only by the
+  maintainer. Only a human removes that label.
 - **The repo has no auto-merge** (`allow_auto_merge` is off). Once every required check is
   green, the merge is a plain `gh pr merge --squash`, never `--auto`.
 - **Never push to `main`.** Branch and PR, always.
 - **`gh pr merge --admin` is the maintainer's alone**, run in a plain terminal, and only
   when every other required check is green. It is sanctioned in exactly two cases:
   (1) a *review-blind* PR, one the review workflow cannot review because it edits the
-  review workflow itself (`code-review.yml`, `code-gate-verdict.yml`); (2) a
+  review workflow itself (the "Gate machinery" list in `CONTRIBUTING.md`:
+  `code-review.yml`, `code-gate-verdict.yml`, `code_gate_verdict.py`,
+  `.github/review-sandbox.json`, `.github/actions/**`); (2) a
   *false-failing* gate, a bug in the gate and not in the PR, valid once per gate and with
   a tracking issue linked in the merge comment
   (`--body "admin-merge: review-blind|false-failing-gate, tracking #N"`).
