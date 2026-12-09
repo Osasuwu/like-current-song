@@ -146,9 +146,47 @@ Desktop:
   `tests/test_storage_contract.py` — seven shared invariants for free
 - Run: `pytest`
 
+The test-quality rule is [`docs/reference/test-quality.md`](docs/reference/test-quality.md):
+read it before adding, changing, deleting or reviewing any test, in any of the three
+runners. Every added or changed test gets a mutation probe against the production file,
+recorded in the PR's `## Testing`.
+
 CI (`.github/workflows/ci.yml`) runs all three: a `test` job (Flutter analyze,
 `flutter test`, then the Kotlin `testDebugUnitTest`, ubuntu) and a `pytest` job
 (Windows).
+
+## Merge rules
+
+`main` is branch-protected. Merging is gated by five required checks, enforced by branch
+protection with no cooperation from the author:
+
+- `test` (Flutter analyze, `flutter test`, Kotlin unit tests) and `pytest` (desktop, Windows);
+- `verify-verdict`, the code-review verdict on the PR head;
+- `require-linked-issue` (`Closes #N` or the `[no-issue]` marker);
+- `waiting-human-review`, the merge hold: red while a review request is pending or while
+  the `waiting-human-review` label is on the PR (a solo developer cannot request a review
+  from themselves, so the label is how a hold is placed).
+
+Rules:
+
+- **Drafts are the manual hold.** GitHub will not merge a draft; keep a PR in draft while
+  a person's attention is owed. Mark it ready only when it is content-complete.
+- **A HIGH or CRITICAL `Risk:` PR gets the `waiting-human-review` label at creation** and
+  is merged only by the maintainer. Only a human removes that label.
+- **The repo has no auto-merge** (`allow_auto_merge` is off). Once every required check is
+  green, the merge is a plain `gh pr merge --squash`, never `--auto`.
+- **Never push to `main`.** Branch and PR, always.
+- **`gh pr merge --admin` is the maintainer's alone**, run in a plain terminal, and only
+  when every other required check is green. It is sanctioned in exactly two cases:
+  (1) a *review-blind* PR, one the review workflow cannot review because it edits the
+  review workflow itself (`code-review.yml`, `code-gate-verdict.yml`); (2) a
+  *false-failing* gate, a bug in the gate and not in the PR, valid once per gate and with
+  a tracking issue linked in the merge comment
+  (`--body "admin-merge: review-blind|false-failing-gate, tracking #N"`).
+  A second admin-merge around the same gate means fix the gate; a gate that merely
+  inconveniences is not a case. Agents never run it: they stop and name the carve-out.
+- A gate that cannot run is not a gate that passed: mark such a PR review-blind instead of
+  treating a missing review as a pass.
 
 ## Spotify setup
 
