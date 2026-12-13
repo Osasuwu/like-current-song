@@ -13,6 +13,14 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+### Changed
+
+- Desktop: like counts in the Google Sheet now expire 180 days after a
+  track's last like (an artist's tracks: 180 days after each was recorded).
+  An expired row keeps only its date; the track's next like starts its count
+  again at 1. Required by the Spotify Developer Terms in force from
+  2027-01-07 (#321). The Android half follows in a separate change.
+
 ## [1.6.0] - 2026-12-03
 
 Desktop hotkeys that no longer go dead after hours of running, a Restart

@@ -132,3 +132,26 @@ async def test_build_like_cooldown_pair_shares_state(tmp_path) -> None:
     await recorder.run(ctx)
     assert await gate.run(_ctx()) is False
     assert json.loads(path.read_text(encoding="utf-8"))["trk-a"] > 0
+
+
+@pytest.mark.asyncio
+async def test_recording_a_like_drops_track_ids_whose_window_has_passed(
+    tmp_path, monkeypatch
+) -> None:
+    # Past the window a stamp decides nothing, and the terms keep ids only
+    # while needed (#321).
+    path = tmp_path / "cooldown.json"
+    path.write_text(
+        json.dumps({"trk-old": 1_000.0, "trk-recent": 1_500.0}), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "like_spotify.extensions.like_cooldown.time.time", lambda: 1_610.0
+    )
+    gate, recorder = build_like_cooldown(path, minutes=10)
+
+    await recorder.run(_ctx("trk-new"))
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "trk-recent": 1_500.0,
+        "trk-new": 1_610.0,
+    }

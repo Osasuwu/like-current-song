@@ -11,6 +11,10 @@ three stop agreeing.
 
 from __future__ import annotations
 
+# Re-exported: the sheet's retention period is part of its shape, and the
+# parity test compares it with the Dart and Kotlin schemas.
+from like_spotify.core.retention import RETENTION_DAYS as RETENTION_DAYS
+
 #: The title a freshly created spreadsheet gets in the user's Drive.
 SPREADSHEET_TITLE = "Like Current Song counters"
 
@@ -48,6 +52,29 @@ COUNT_COLUMN = column_of(HEADER_ROW, "count")
 
 #: ``updated_at`` on :data:`DEFAULT_SHEET`.
 UPDATED_AT_COLUMN = column_of(HEADER_ROW, "updated_at")
+
+# ── Retention (#321) ─────────────────────────────────────────────────────
+#
+# A row whose timestamp (``updated_at`` on Likes, ``created_at`` on
+# ArtistTracks) is older than :data:`RETENTION_DAYS` is *expired*. Whichever
+# half reads the tab first clears every cell left of the timestamp and keeps
+# the timestamp. The result, a *tombstone*, holds no Spotify id and no count,
+# but it is not a blank row: a blank row inside the table can make
+# ``values.append`` insert above rows other devices hold by number (#278 S4),
+# and deleting a row would shift them all. Every reader skips a row whose
+# user or id cell is empty.
+
+#: The last cell a Likes tombstone clears: everything before ``updated_at``.
+ID_LAST_COLUMN = column_of(
+    HEADER_ROW, HEADER_ROW[HEADER_ROW.index("updated_at") - 1]
+)
+
+#: The last cell an ArtistTracks tombstone clears: everything before
+#: ``created_at``.
+ARTIST_ID_LAST_COLUMN = column_of(
+    ARTIST_HEADER_ROW,
+    ARTIST_HEADER_ROW[ARTIST_HEADER_ROW.index("created_at") - 1],
+)
 
 
 def _tab(title: str, header: list[str]) -> dict:

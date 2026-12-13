@@ -55,4 +55,10 @@ abstract final class CounterSheetSchema {
 
   /// `updated_at` on the [likesTab].
   static final String updatedAtColumn = columnOf(likesHeader, 'updated_at');
+
+  /// Days a row survives without a new like (#321). Past it the row is
+  /// expired: the first half to read the tab clears every cell left of its
+  /// timestamp, leaving a tombstone with no id in it. Readers skip a row
+  /// whose user or id cell is empty.
+  static const int retentionDays = 180;
 }

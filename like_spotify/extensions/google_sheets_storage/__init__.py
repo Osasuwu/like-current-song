@@ -36,6 +36,15 @@ happening, and they are the same three the Android half runs (#193/#201):
 * A tab that already holds two rows for one pair resolves to the
   **topmost** of them, and the spare is reported, never deleted.
 
+Rows expire (#321). The Spotify Developer Terms in force from 2027-01-07
+let the app keep ids only while it needs them, so a row whose timestamp
+(`updated_at` on Likes, `created_at` on ArtistTracks) is older than
+`RETENTION_DAYS` is cleared up to that timestamp when the tab is read,
+before anything is counted. The row is never deleted and never blanked
+whole: the timestamp stays, so the row keeps its number and `values.append`
+cannot slide into it (#278 S4). Readers skip a row with no ids. A cached row
+that may have expired since it was read is read again before it is used.
+
 Undo (#270) takes back the latest increment this instance made for a pair,
 once. It re-reads the tab first, so a press the phone made in between is
 kept: an update is undone by writing one less than the count the sheet holds
@@ -63,6 +72,11 @@ from collections.abc import Callable
 import requests
 
 from like_spotify.core.errors import TransientError
+from like_spotify.core.retention import (
+    SHEET_TIME_FORMAT,
+    is_expired,
+    parse_sheet_time,
+)
 from like_spotify.core.storage import Storage
 from like_spotify.core.types import CurrentTrack
 
@@ -74,10 +88,12 @@ from .errors import (
 )
 from .schema import (
     ARTIST_HEADER_ROW,
+    ARTIST_ID_LAST_COLUMN,
     COUNT_COLUMN,
     DEFAULT_ARTIST_SHEET,
     DEFAULT_SHEET,
     HEADER_ROW,
+    ID_LAST_COLUMN,
     SPREADSHEET_TITLE,
     UPDATED_AT_COLUMN,
     column_of,
@@ -124,6 +140,7 @@ class GoogleSheetsStorage(Storage):
         artist_sheet_name: str = DEFAULT_ARTIST_SHEET,
         timeout: float = 5.0,
         notice: Notice | None = None,
+        clock: Callable[[], float] = time.time,
     ) -> None:
         if not spreadsheet_id:
             raise ValueError("spreadsheet_id is required")
@@ -143,10 +160,16 @@ class GoogleSheetsStorage(Storage):
         # header row, so the first data row is index 2.
         self._row_index: dict[tuple[str, str], int] | None = None
         self._count_cache: dict[tuple[str, str], int] = {}
+        # #321 — each cached row's `updated_at` (unix seconds, None when the
+        # cell does not parse), so a row that expires while it sits in the
+        # cache is re-read before it is written to.
+        self._updated_at: dict[tuple[str, str], float | None] = {}
+        self._clock = clock
         # The lowest row holding any value, as of the last full read (#278).
         self._last_data_row = 1
-        # #26 — distinct (user, artist, track) triples seen.
-        self._artist_seen: set[tuple[str, str, str]] | None = None
+        # #26 — distinct (user, artist, track) triples seen, each with the
+        # newest `created_at` among its rows (#321; None when none parses).
+        self._artist_seen: dict[tuple[str, str, str], float | None] | None = None
         # Pairs already named as duplicated, so a sheet that carries one is
         # reported once and not on every press (#202).
         self._reported_duplicates: set[tuple[str, str]] = set()
@@ -225,6 +248,7 @@ class GoogleSheetsStorage(Storage):
         """
         self._row_index = None
         self._count_cache = {}
+        self._updated_at = {}
 
     def _ensure_loaded(self) -> None:
         """Load `(user, track) -> row` and the counts, once, until invalidated.
@@ -255,12 +279,26 @@ class GoogleSheetsStorage(Storage):
         if r.status_code >= 400:
             raise RuntimeError(f"sheets get {r.status_code}: {r.text}")
         rows = r.json().get("values", []) or []
+        stamp_at = HEADER_ROW.index("updated_at")
+        now = self._clock()
+        expired = [
+            offset
+            for offset, row in enumerate(rows[1:], start=2)
+            if _holds_ids(row) and _expired_at(row, stamp_at, now)
+        ]
+        # Cleared before anything is counted, so a failed clear fails the
+        # press instead of counting an id the terms say is gone (#321).
+        self._values_batch_clear(
+            [f"{self._sheet}!A{n}:{ID_LAST_COLUMN}{n}" for n in expired]
+        )
+        expired_rows = set(expired)
         index: dict[tuple[str, str], int] = {}
         counts: dict[tuple[str, str], int] = {}
+        stamps: dict[tuple[str, str], float | None] = {}
         duplicates: dict[tuple[str, str], list[int]] = {}
         # Row 1 is the header; data starts at row 2.
         for offset, row in enumerate(rows[1:], start=2):
-            if len(row) < 3:
+            if offset in expired_rows or not _holds_ids(row):
                 continue
             key = (row[0], row[1])
             if key in index:
@@ -269,12 +307,14 @@ class GoogleSheetsStorage(Storage):
                 duplicates.setdefault(key, []).append(offset)
                 continue
             index[key] = offset
+            stamps[key] = _stamp(row, stamp_at)
             try:
                 counts[key] = int(row[2])
             except (TypeError, ValueError):
                 counts[key] = 0
         self._row_index = index
         self._count_cache = counts
+        self._updated_at = stamps
         self._last_data_row = max(
             (n for n, row in enumerate(rows, start=1) if any(c != "" for c in row)),
             default=1,
@@ -338,7 +378,16 @@ class GoogleSheetsStorage(Storage):
             self._ensure_loaded()
             assert self._row_index is not None
 
-        now = _now_iso()
+        if was_cached and self._cached_row_stale(key):
+            # Another device may already have cleared this row (#321). The
+            # re-read clears it here too if it really is expired, and then
+            # the like starts a fresh row below.
+            self._invalidate()
+            self._ensure_loaded()
+            assert self._row_index is not None
+
+        stamped_at = self._clock()
+        now = _iso(stamped_at)
 
         if key in self._row_index:
             new_count = self._count_cache.get(key, 0) + 1
@@ -354,6 +403,7 @@ class GoogleSheetsStorage(Storage):
                 [[now]],
             )
             self._count_cache[key] = new_count
+            self._updated_at[key] = stamped_at
             self._last_increment[key] = _UPDATED
             return new_count
 
@@ -369,7 +419,17 @@ class GoogleSheetsStorage(Storage):
         if appended_index > 0:
             self._row_index[key] = appended_index
             self._count_cache[key] = new_count
+            self._updated_at[key] = stamped_at
         return new_count
+
+    def _cached_row_stale(self, key: tuple[str, str]) -> bool:
+        """Whether the cached row for *key* may have been cleared since the
+        tab was read: past the retention period, give or take a day of
+        clock difference between devices. Caller holds `_lock`."""
+        stamped_at = self._updated_at.get(key)
+        return stamped_at is not None and is_expired(
+            stamped_at, self._clock(), margin=_CLOCK_MARGIN
+        )
 
     def _undo_increment_sync(self, user_id: str, track_id: str) -> int:
         key = (user_id, track_id)
@@ -422,9 +482,13 @@ class GoogleSheetsStorage(Storage):
             return 0
 
     def _get_count_sync(self, user_id: str, track_id: str) -> int:
+        key = (user_id, track_id)
         with self._lock:
             self._ensure_loaded()
-            return self._count_cache.get((user_id, track_id), 0)
+            if self._cached_row_stale(key):
+                self._invalidate()
+                self._ensure_loaded()
+            return self._count_cache.get(key, 0)
 
     def _ensure_artist_loaded(self) -> None:
         """Load the distinct `(user, artist, track)` triples, once.
@@ -435,11 +499,45 @@ class GoogleSheetsStorage(Storage):
         stale cache can therefore only cost a redundant row, never a split
         count — not worth a GET on the first like of every track (#202).
 
+        The one exception is a cached triple that may have expired since the
+        read (#321): another device may have cleared it, so the tab is read
+        again, which clears it here too and drops it from the count.
+
         Caller holds `_lock`.
         """
-        if self._artist_seen is not None:
+        if self._artist_seen is not None and not any(
+            stamped_at is not None
+            and is_expired(stamped_at, self._clock(), margin=_CLOCK_MARGIN)
+            for stamped_at in self._artist_seen.values()
+        ):
             return
-        self._artist_seen = _triples(self._read_artist_rows())
+        self._artist_seen = _triple_stamps(self._load_artist_rows())
+
+    def _load_artist_rows(self) -> list[list]:
+        """Read the ArtistTracks tab and clear its expired rows (#321).
+
+        Returns the rows as they stand after the clear: a cleared row is
+        replaced by its tombstone, not dropped, so row numbers still match
+        the sheet for `_bottom_row_of`. Caller holds `_lock`.
+        """
+        rows = self._read_artist_rows()
+        stamp_at = ARTIST_HEADER_ROW.index("created_at")
+        now = self._clock()
+        expired = [
+            offset
+            for offset, row in enumerate(rows[1:], start=2)
+            if _holds_ids(row, width=3) and _expired_at(row, stamp_at, now)
+        ]
+        self._values_batch_clear(
+            [
+                f"{self._artist_sheet}!A{n}:{ARTIST_ID_LAST_COLUMN}{n}"
+                for n in expired
+            ]
+        )
+        rows = list(rows)
+        for n in expired:
+            rows[n - 1] = _tombstone(rows[n - 1], stamp_at)
+        return rows
 
     def _read_artist_rows(self) -> list[list]:
         """Read the ArtistTracks tab as it is now, header included.
@@ -482,11 +580,12 @@ class GoogleSheetsStorage(Storage):
             triple = (user_id, artist_id, track_id)
             added = triple not in self._artist_seen
             if added:
+                stamped_at = self._clock()
                 self._values_append_to(
                     self._artist_sheet,
-                    [user_id, artist_id, track_id, _now_iso()],
+                    [user_id, artist_id, track_id, _iso(stamped_at)],
                 )
-                self._artist_seen.add(triple)
+                self._artist_seen[triple] = stamped_at
             self._last_artist_record[triple] = added
             return self._artist_count(user_id, artist_id)
 
@@ -506,7 +605,7 @@ class GoogleSheetsStorage(Storage):
                 return self._artist_count(user_id, artist_id)
             # Read the tab as it is now: the phone or a second desktop may
             # have appended rows since, and those stay counted.
-            rows = self._read_artist_rows()
+            rows = self._load_artist_rows()
             row_no = _bottom_row_of(rows, triple)
             if row_no is not None:
                 # Blanking a row inside this tab is safe, unlike on Likes
@@ -517,7 +616,7 @@ class GoogleSheetsStorage(Storage):
                     f"{_ARTIST_LAST_COLUMN}{row_no}"
                 )
                 rows = rows[: row_no - 1] + rows[row_no:]
-            self._artist_seen = _triples(rows)
+            self._artist_seen = _triple_stamps(rows)
             return self._artist_count(user_id, artist_id)
 
     def _values_update(self, range_a1: str, values: list[list]) -> None:
@@ -546,6 +645,26 @@ class GoogleSheetsStorage(Storage):
         _raise_if_api_disabled(r)
         if r.status_code >= 400:
             raise RuntimeError(f"sheets clear {r.status_code}: {r.text}")
+
+    def _values_batch_clear(self, ranges: list[str]) -> None:
+        """Clear every A1 range in *ranges* in one call; no call for none.
+
+        Used to tombstone expired rows (#321): the ranges stop short of the
+        timestamp column, so each row keeps a cell and stays in the table.
+        """
+        if not ranges:
+            return
+        r = requests.post(
+            f"{API_BASE}/{self._sid}/values:batchClear",
+            headers=self._headers(),
+            json={"ranges": ranges},
+            timeout=self._timeout,
+        )
+        if r.status_code >= 500:
+            raise TransientError(f"sheets batchClear 5xx: {r.status_code}")
+        _raise_if_api_disabled(r)
+        if r.status_code >= 400:
+            raise RuntimeError(f"sheets batchClear {r.status_code}: {r.text}")
 
     def _values_append(self, row: list) -> int:
         """Append one row to the primary Likes sheet; return the 1-based
@@ -585,13 +704,59 @@ _LAST_COLUMN = column_of(HEADER_ROW, HEADER_ROW[-1])
 _ARTIST_LAST_COLUMN = column_of(ARTIST_HEADER_ROW, ARTIST_HEADER_ROW[-1])
 
 
-def _triples(rows: list[list]) -> set[tuple[str, str, str]]:
-    """The distinct `(user, artist, track)` triples of an ArtistTracks read.
+# A cached row is re-read this long before it expires, in case a device whose
+# clock runs ahead has cleared it already (#321).
+_CLOCK_MARGIN = 24 * 60 * 60
 
-    Row 1 is the header; a row with fewer than three cells (a blanked one
-    included) is skipped.
+
+def _holds_ids(row: list, width: int = 2) -> bool:
+    """Whether a data row is a live one: three cells or more, and none of its
+    first *width* (the user and the ids) empty.
+
+    Skipped otherwise: a short row, a row an undo blanked, and a tombstone
+    (#321), whose ids were cleared when it expired.
     """
-    return {(row[0], row[1], row[2]) for row in rows[1:] if len(row) >= 3}
+    return len(row) >= 3 and all(row[i] != "" for i in range(width))
+
+
+def _stamp(row: list, at: int) -> float | None:
+    """The row's timestamp cell (column *at*) in unix seconds, or None."""
+    return parse_sheet_time(row[at]) if len(row) > at else None
+
+
+def _expired_at(row: list, at: int, now: float) -> bool:
+    """Whether the row's timestamp (column *at*) is past retention at *now*.
+
+    A row without a readable timestamp is kept: see `parse_sheet_time`.
+    """
+    stamped_at = _stamp(row, at)
+    return stamped_at is not None and is_expired(stamped_at, now)
+
+
+def _tombstone(row: list, at: int) -> list:
+    """What a cleared row reads as: empty cells, then its timestamp."""
+    return [""] * at + list(row[at : at + 1])
+
+
+def _triple_stamps(rows: list[list]) -> dict[tuple[str, str, str], float | None]:
+    """The distinct `(user, artist, track)` triples of an ArtistTracks read,
+    each with the newest `created_at` among its rows.
+
+    Row 1 is the header; a row that is not live (`_holds_ids`) is skipped.
+    """
+    at = ARTIST_HEADER_ROW.index("created_at")
+    stamps: dict[tuple[str, str, str], float | None] = {}
+    for row in rows[1:]:
+        if not _holds_ids(row, width=3):
+            continue
+        triple = (row[0], row[1], row[2])
+        stamped_at = _stamp(row, at)
+        known = stamps.get(triple)
+        if triple not in stamps or (
+            stamped_at is not None and (known is None or stamped_at > known)
+        ):
+            stamps[triple] = stamped_at
+    return stamps
 
 
 def _bottom_row_of(
@@ -622,8 +787,8 @@ def _raise_if_api_disabled(r) -> None:
         raise disabled
 
 
-def _now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+def _iso(at: float) -> str:
+    return time.strftime(SHEET_TIME_FORMAT, time.gmtime(at))
 
 
 def _and_list(numbers: list[int]) -> str:
