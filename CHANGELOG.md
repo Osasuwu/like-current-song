@@ -34,7 +34,6 @@ you sign in from its Settings window.
   its last like, where the phone knows it). Which artists were auto-followed
   and which tracks were promoted is kept, so an artist you unfollowed is not
   followed again (#328).
-  2027-01-07 (#321). The Android half follows in a separate change.
 - Android: disconnecting Spotify now deletes your Spotify data, as the
   Spotify Developer Terms in force from 2027-01-07 require within 5 days
   (V.8) (#323). On the phone it goes at once: tokens, user id, like counters,
