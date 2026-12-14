@@ -17,6 +17,7 @@ thread.
 
 from __future__ import annotations
 
+import json
 import sys
 
 from like_spotify.auth import google as google_auth
@@ -37,6 +38,7 @@ YTMUSIC_SETUP_URL = (
 )
 SPOTIFY_DASHBOARD_URL = "https://developer.spotify.com/dashboard"
 SPOTIFY_REDIRECT_URI = "http://127.0.0.1:8793/callback"
+TERMS_URL = _common.TERMS_URL
 GOOGLE_CREDENTIALS_URL = "https://console.cloud.google.com/apis/credentials"
 #: Creating the client and enabling the API are two different pages, and the
 #: credentials one above cannot do the second — hence its own link (#165).
@@ -80,10 +82,56 @@ def saved_google_client(which: str) -> tuple[str, str]:
 # ── Connect (blocking: browser OAuth round-trip) ───────────────────────
 
 
-def connect_spotify(client_id: str) -> None:
+def terms_accepted_on_disk() -> bool:
+    """Whether `config.json` records the current terms version (#324).
+
+    What the window's terms box starts as; an unreadable file reads as not
+    accepted, which only means the box starts unticked.
+    """
+    return _common.terms_accepted(_common.load_config())
+
+
+def _record_terms_acceptance_on_disk() -> None:
+    """Write the acceptance into `config.json` now, keeping everything else.
+
+    Straight to disk rather than through the window's Save: the record has
+    to exist before the browser opens, and the window may be cancelled
+    afterwards. `ConfigDocument.save` re-reads the file and only writes the
+    fields it owns, so a later Save keeps it. An unreadable file is left
+    alone, as the window leaves it, rather than replaced by `{"terms": …}`.
+    """
+    path = _common.CONFIG_FILE
+    cfg: dict = {}
+    if path.exists():
+        try:
+            raw = path.read_text(encoding="utf-8")
+            cfg = json.loads(raw) if raw.strip() else {}
+        except (OSError, json.JSONDecodeError) as e:
+            raise ValueError(
+                f"{path.name} is not valid JSON ({e}); fix or remove it, then sign in again"
+            ) from e
+        if not isinstance(cfg, dict):
+            raise ValueError(f"{path.name} does not contain a JSON object")
+    if not _common.terms_accepted(cfg):
+        _common.record_terms_acceptance(cfg)
+        _common.save_config(cfg)
+
+
+def connect_spotify(client_id: str, *, accept_terms: bool = False) -> None:
+    """Spotify's browser sign-in, behind the end-user terms (#324).
+
+    `accept_terms` is the window's terms box. Ticked, the acceptance is
+    stored first; unticked, the sign-in goes ahead only when `config.json`
+    already records the current version, and otherwise raises
+    `TermsNotAcceptedError` without opening the browser.
+    """
     client_id = client_id.strip()
     if not client_id:
         raise ValueError("enter the Spotify Client ID first")
+    if accept_terms:
+        _record_terms_acceptance_on_disk()
+    elif not terms_accepted_on_disk():
+        raise _common.TermsNotAcceptedError()
     _common.make_provider(client_id).authorize()
 
 

@@ -88,6 +88,7 @@ def test_setup_writes_config_and_runs_oauth(
     answers = [
         "",                    # music service — default spotify
         "abc123client",        # Spotify Client ID
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",                # Storage backend
         "",                    # [4/5] archive playlist name — blank = skip
@@ -104,6 +105,8 @@ def test_setup_writes_config_and_runs_oauth(
     assert cfg["spotify"]["client_id"] == "abc123client"
     assert cfg["storage"]["backend"] == "none"
     assert fake_provider.authorize_calls == 1
+    # The acceptance asked before the sign-in survives the wizard's last save.
+    assert _common.terms_accepted(cfg)
 
 
 def test_setup_skips_spotify_oauth_when_tokens_present(
@@ -134,6 +137,7 @@ def test_setup_reauth_forces_oauth_even_with_tokens(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",
         "",  # [4/5] archive — skip
@@ -164,6 +168,7 @@ def test_setup_storage_none_writes_backend_marker(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",
         "",  # [4/5] archive — skip
@@ -187,6 +192,7 @@ def test_setup_archive_writes_playlist_and_remove_hotkey(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",
         "Discover Weekly Archive",  # [4/5] archive playlist name
@@ -216,6 +222,7 @@ def test_setup_archive_blank_disables_previously_set_name(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",
         "-",  # [4/5] archive — '-' turns it off (blank would KEEP it)
@@ -241,6 +248,7 @@ def test_setup_archive_overwrites_existing_name(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",
         "New Archive",        # [4/5] archive — rename
@@ -265,6 +273,7 @@ def test_setup_archive_dash_when_nothing_configured_disables_cleanly(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "none",
         "-",  # [4/5] archive — explicit off with nothing set
@@ -315,6 +324,7 @@ def test_setup_aborts_when_paste_chosen_without_an_id(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "paste",
@@ -337,6 +347,7 @@ def test_setup_creates_the_spreadsheet_and_stores_its_id(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "",  # spreadsheet — bare Enter takes 'create'
@@ -365,6 +376,7 @@ def test_setup_keeps_the_configured_spreadsheet_rather_than_making_a_second(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "",  # spreadsheet — bare Enter keeps what is configured
@@ -388,6 +400,7 @@ def test_setup_second_spreadsheet_needs_a_confirmation(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "create",  # asked for a second one…
@@ -409,6 +422,7 @@ def test_setup_skip_turns_the_counter_off_without_aborting(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "skip",
@@ -429,6 +443,7 @@ def test_setup_reports_why_creating_failed(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "create",
@@ -459,6 +474,7 @@ def test_setup_says_to_switch_the_sheets_api_on(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         "create",
@@ -482,6 +498,7 @@ def test_setup_does_not_default_to_a_retired_backend(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "",  # storage backend — bare Enter takes the default
         "",  # [4/5] archive — skip
@@ -500,6 +517,7 @@ def test_setup_sheets_branch_runs_google_oauth(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         # Google auth comes first now — making a spreadsheet needs its tokens.
@@ -548,6 +566,7 @@ def test_setup_sheets_skips_google_oauth_when_refresh_token_present(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] like destination — default native
         "sheets",
         # NO client_id/secret prompts because refresh_token is present.
@@ -883,6 +902,7 @@ def test_setup_writes_the_like_destination(tmp_paths, fake_provider, monkeypatch
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",              # music service — default spotify
         "abc123client",  # Spotify Client ID
+        "y",  # accept the Terms of Service (#324)
         "playlist",      # [2/5] like destination
         "  Songs  ",     # …and the playlist it goes to
         "none",          # [3/5] storage backend
@@ -904,6 +924,7 @@ def test_setup_native_destination_needs_no_playlist(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "native",  # [2/5] spelled out rather than defaulted
         "none",
         "",
@@ -930,6 +951,7 @@ def test_setup_re_offers_the_configured_destination(
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service
         "",  # client id — keep
+        "y",  # accept the Terms of Service (#324)
         "",  # [2/5] destination — keep `both`
         "",  # …playlist name — keep `Songs`
         "none",
@@ -956,7 +978,9 @@ def test_setup_keeps_the_playlist_name_when_switching_to_native(
         }
     )
     monkeypatch.setattr("builtins.input", _scripted_input([
-        "", "", "native", "none", "",
+        "", "",
+        "y",  # accept the Terms of Service (#324)
+        "native", "none", "",
         "",  # [5/6] undo hotkey — default
     ]))
     monkeypatch.setattr(_common.sys, "platform", "linux")
@@ -979,6 +1003,7 @@ def test_setup_asks_for_the_undo_hotkey(tmp_paths, fake_provider, monkeypatch) -
     monkeypatch.setattr("builtins.input", _scripted_input([
         "",  # music service — default spotify
         "abc123client",
+        "y",  # accept the Terms of Service (#324)
         "",  # like destination — default native
         "none",
         "",  # archive playlist — skip

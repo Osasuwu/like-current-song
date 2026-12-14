@@ -88,6 +88,9 @@ class SettingsWindow:
 
         self.v_provider = tk.StringVar(value=s.provider)
         self.v_spotify_id = tk.StringVar(value=s.spotify_client_id)
+        # End-user terms (#324): ticked only when config.json records the
+        # current version, so a new version of the page shows it unticked.
+        self.v_terms = tk.BooleanVar(value=services.terms_accepted_on_disk())
         self.v_yt_id = tk.StringVar(value=yt_id)
         self.v_yt_secret = tk.StringVar(value=yt_secret)
         self.v_account = tk.StringVar()
@@ -281,6 +284,18 @@ class SettingsWindow:
             1,
         )
         self._link(self.spotify_frame, "Open the Spotify dashboard", services.SPOTIFY_DASHBOARD_URL, 2)
+        ttk.Checkbutton(
+            self.spotify_frame,
+            text="I have read and accept the Terms of Service",
+            variable=self.v_terms,
+        ).grid(row=3, column=0, columnspan=3, sticky="w", padx=8, pady=(4, 0))
+        self._hint(
+            self.spotify_frame,
+            "Needed before signing in to Spotify. The terms include ones Spotify "
+            "requires every app on its platform to pass on to its users.",
+            4,
+        )
+        self._link(self.spotify_frame, "Read the Terms of Service", services.TERMS_URL, 5)
 
         # YouTube Music account
         self.yt_frame = ttk.Frame(box)
@@ -546,7 +561,14 @@ class SettingsWindow:
         if self.v_provider.get() == "ytmusic":
             fn = lambda: services.connect_ytmusic(self.v_yt_id.get(), self.v_yt_secret.get())  # noqa: E731
         else:
-            fn = lambda: services.connect_spotify(self.v_spotify_id.get())  # noqa: E731
+            if not self.v_terms.get():
+                self.v_status.set(
+                    "Tick “I have read and accept the Terms of Service” to sign in to Spotify."
+                )
+                return
+            fn = lambda: services.connect_spotify(  # noqa: E731
+                self.v_spotify_id.get(), accept_terms=True
+            )
         self._run_connect("account", fn)
 
     def _on_connect_sheets(self) -> None:

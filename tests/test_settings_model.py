@@ -386,11 +386,12 @@ def test_connect_spotify_uses_provider_factory(tmp_paths, monkeypatch) -> None:
     monkeypatch.setattr(_common, "make_provider", lambda cid: seen.append(cid) or fake)
 
     assert not services.spotify_connected("")
-    services.connect_spotify("  cid  ")
+    # The terms gate (#324) has its own tests in test_terms.py.
+    services.connect_spotify("  cid  ", accept_terms=True)
     assert seen == ["cid"] and fake.calls == [{}]
     assert services.spotify_connected("cid")
-    with pytest.raises(ValueError):
-        services.connect_spotify(" ")
+    with pytest.raises(ValueError, match="Client ID"):
+        services.connect_spotify(" ", accept_terms=True)
 
 
 def test_connect_ytmusic_passes_google_client(tmp_paths, monkeypatch) -> None:
