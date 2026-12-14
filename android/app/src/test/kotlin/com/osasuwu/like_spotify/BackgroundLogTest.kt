@@ -15,9 +15,9 @@ class BackgroundLogTest {
     @Test
     fun `formats action type and result as a prefix`() {
         assertEquals(
-            "[like_track/success] Liked track: 4cOdK2wGLETKBW3PvgPWqT",
+            "[like_track/success] Liked track: SyntheticTrackId000001",
             BackgroundLog.format(
-                message = "Liked track: 4cOdK2wGLETKBW3PvgPWqT",
+                message = "Liked track: SyntheticTrackId000001",
                 actionType = "like_track",
                 result = "success",
             )
@@ -56,7 +56,7 @@ class BackgroundLogTest {
     fun `leaves real identifiers alone`() {
         // Spotify ids are 22 characters, YouTube video ids 11 -- both well
         // under the redaction threshold, and both things we need to read.
-        val spotifyId = "4cOdK2wGLETKBW3PvgPWqT"
+        val spotifyId = "SyntheticTrackId000001"
         val youTubeId = "dQw4w9WgXcQ"
         assertEquals("Liked $spotifyId", BackgroundLog.redact("Liked $spotifyId"))
         assertEquals("Liked $youTubeId", BackgroundLog.redact("Liked $youTubeId"))
@@ -77,14 +77,14 @@ class BackgroundLogTest {
             message = "Added to like playlist: Liked",
             actionType = "like_playlist_add",
             result = "success",
-            targetId = "4cOdK2wGLETKBW3PvgPWqT",
+            targetId = "SyntheticTrackId000001",
             httpCode = 201,
         )
         assertEquals(1_700_000_000_000L, entry.getLong("atMs"))
         assertEquals("like_playlist_add", entry.getString("actionType"))
         assertEquals("success", entry.getString("result"))
         assertEquals("Added to like playlist: Liked", entry.getString("message"))
-        assertEquals("4cOdK2wGLETKBW3PvgPWqT", entry.getString("targetId"))
+        assertEquals("SyntheticTrackId000001", entry.getString("targetId"))
         assertEquals(201, entry.getInt("httpCode"))
     }
 
