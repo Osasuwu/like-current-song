@@ -115,6 +115,11 @@ class AppControllerHarness {
   /// install that never opted in looks like.
   TripleTapStatus tripleTapStatus = TripleTapStatus.off;
 
+  /// What `spotifySheetPurgePending` answers (#323), read again on every
+  /// call. Nothing pending by default, which is what an install that never
+  /// disconnected Spotify looks like.
+  bool spotifySheetPurgePending = false;
+
   /// What the native side sends on its event channel; nothing unless a test
   /// adds to it.
   final StreamController<Map<String, dynamic>> nativeEvents =
@@ -187,6 +192,8 @@ class AppControllerHarness {
     when(() => platform.undoWindow()).thenAnswer((_) async => undoWindow);
     when(() => platform.tripleTapStatus())
         .thenAnswer((_) async => tripleTapStatus);
+    when(() => platform.spotifySheetPurgePending())
+        .thenAnswer((_) async => spotifySheetPurgePending);
 
     for (final repository in <MockMusicServiceRepository>[spotify, ytmusic]) {
       when(() => repository.getAuthState())

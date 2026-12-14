@@ -119,6 +119,25 @@ void main() {
     expect(picker(tester).selected, <MusicProvider?>{MusicProvider.spotify});
   });
 
+  group('a Spotify disconnect pending on the sheet (#323)', () {
+    const pendingNote = Key('spotify-sheet-deletion-pending');
+
+    testWidgets('is said under Spotify while it is pending', (tester) async {
+      await pumpScreen(
+        tester,
+        AppControllerHarness()..spotifySheetPurgePending = true,
+      );
+
+      expect(find.byKey(pendingNote), findsOneWidget);
+    });
+
+    testWidgets('is not said when nothing is pending', (tester) async {
+      await pumpScreen(tester, AppControllerHarness());
+
+      expect(find.byKey(pendingNote), findsNothing);
+    });
+  });
+
   testWidgets('without notification access, Automatic is not on offer',
       (tester) async {
     // The harness leaves notification access off, as a fresh install has it.

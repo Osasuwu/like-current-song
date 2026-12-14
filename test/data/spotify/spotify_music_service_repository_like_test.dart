@@ -100,6 +100,12 @@ void main() {
     when(() => mockPlatform.markArtistFollowed(any()))
         .thenAnswer((_) async {});
 
+    // Default disconnect stubs (#323): the native purge answers that nothing
+    // is pending on the sheet, and the Dart stores forget what they hold.
+    when(() => mockPlatform.purgeSpotifyData(userId: any(named: 'userId')))
+        .thenAnswer((_) async => false);
+    when(() => mockSettings.forgetSpotifyData()).thenAnswer((_) async {});
+
     // Default best stubs: nothing promoted yet; logging succeeds.
     when(() => mockSettings.loadPromotedTracks())
         .thenAnswer((_) async => <String>{});
@@ -774,6 +780,51 @@ void main() {
           .thenThrow(Exception('no channel'));
 
       await expectLater(repo.disconnect(), completes);
+    });
+  });
+
+  group('disconnect deletes the Spotify data (#323)', () {
+    setUp(() {
+      when(() => mockTokenStore.clear()).thenAnswer((_) async {});
+      when(() => mockPlatform.clearSpotifyUserId()).thenAnswer((_) async {});
+    });
+
+    test('hands the signed-in user id to the native purge, forgets the Dart '
+        'stores and drops the tokens', () async {
+      when(() => mockClient.getCurrentUserId('valid-token'))
+          .thenAnswer((_) async => 'spotify-user');
+
+      await repo.disconnect();
+
+      // The counter sheet's rows are keyed by this id, and the native side
+      // may never have cached it: without it they cannot be found.
+      verify(() => mockPlatform.purgeSpotifyData(userId: 'spotify-user'))
+          .called(1);
+      verify(() => mockSettings.forgetSpotifyData()).called(1);
+      verify(() => mockTokenStore.clear()).called(1);
+    });
+
+    test('a failed id lookup still purges, leaving the id to the native side',
+        () async {
+      when(() => mockClient.getCurrentUserId(any()))
+          .thenThrow(Exception('network down'));
+
+      await repo.disconnect();
+
+      verify(() => mockPlatform.purgeSpotifyData(userId: null)).called(1);
+      verify(() => mockTokenStore.clear()).called(1);
+    });
+
+    test('a purge that fails does not keep the tokens', () async {
+      when(() => mockClient.getCurrentUserId(any()))
+          .thenAnswer((_) async => 'spotify-user');
+      when(() => mockPlatform.purgeSpotifyData(userId: any(named: 'userId')))
+          .thenThrow(Exception('no channel'));
+
+      await expectLater(repo.disconnect(), completes);
+
+      verify(() => mockTokenStore.clear()).called(1);
+      verify(() => mockSettings.forgetSpotifyData()).called(1);
     });
   });
 }
