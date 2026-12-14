@@ -19,7 +19,13 @@ you sign in from its Settings window.
   track's last like (an artist's tracks: 180 days after each was recorded).
   An expired row keeps only its date; the track's next like starts its count
   again at 1. Required by the Spotify Developer Terms in force from
-  2027-01-07 (#321). The Android half follows in a separate change.
+  2027-01-07 (#321).
+- Android: the phone clears the same expired rows from the Google Sheet,
+  both when it counts a like in the background and from the app, so a
+  phone-only setup forgets them too, with no desktop running. A row the app
+  remembered from an earlier read is read again before it is counted on
+  (#327). The privacy policy now states the 180-day lifetime of the
+  sheet's rows.
 
 ## [1.6.0] - 2026-12-03
 
