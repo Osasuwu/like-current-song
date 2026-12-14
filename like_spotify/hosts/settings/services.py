@@ -18,8 +18,10 @@ thread.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 
 from like_spotify.auth import google as google_auth
+from like_spotify.extensions import spotify as _spotify
 from like_spotify.extensions.google_sheets_storage.create import (
     CreatedSpreadsheet,
     create_counter_spreadsheet,
@@ -30,6 +32,7 @@ from like_spotify.extensions.google_sheets_storage.errors import (
 )
 
 from .. import _common
+from . import model
 
 YTMUSIC_SETUP_URL = (
     "https://github.com/Osasuwu/like-current-song/blob/main/"
@@ -80,11 +83,12 @@ def saved_google_client(which: str) -> tuple[str, str]:
 # ── Connect (blocking: browser OAuth round-trip) ───────────────────────
 
 
-def connect_spotify(client_id: str) -> None:
+def connect_spotify(client_id: str, features=()) -> None:
+    """Sign in to Spotify for the like and `features` (#322)."""
     client_id = client_id.strip()
     if not client_id:
         raise ValueError("enter the Spotify Client ID first")
-    _common.make_provider(client_id).authorize()
+    _common.make_provider(client_id).authorize(features=features)
 
 
 def connect_ytmusic(client_id: str, client_secret: str) -> None:
@@ -103,6 +107,67 @@ def connect_sheets(client_id: str, client_secret: str) -> None:
         client_secret=client_secret,
         token_path=_common.GOOGLE_TOKEN_FILE,
     )
+
+
+# ── Spotify grants (#322) ──────────────────────────────────────────────
+
+
+def spotify_grant_needed(s: model.Settings) -> tuple[str, ...]:
+    """The Spotify features `s` switches on that the stored sign-in lacks a
+    scope for. Empty when Spotify is not the music service, when it is not
+    signed in yet (the sign-in asks for them), for a sign-in from before
+    #322 (it holds every scope), and when the provider cannot be built,
+    like `spotify_connected`: saving must not fail on it.
+    """
+    client_id = s.spotify_client_id.strip()
+    if s.provider != "spotify" or not client_id:
+        return ()
+    try:
+        provider = _common.make_provider(client_id)
+    except Exception:
+        return ()
+    return provider.missing_features(model.spotify_features(s))
+
+
+def save_with_spotify_grant(
+    s: model.Settings,
+    save: Callable[[model.Settings], object],
+    *,
+    announce: Callable[[str], object] | None = None,
+) -> tuple[model.Settings, str | None]:
+    """Save `s`, re-authorizing Spotify first when a feature it switches on
+    needs a scope the sign-in lacks.
+
+    Blocking (a browser round-trip), so the window runs it on a worker
+    thread. While the consent page is open the waiting features are saved
+    off, with every other change in `s` kept, so the tray never runs them
+    with a token that cannot. When Spotify grants them `s` is saved as is;
+    otherwise they stay off. Returns what was saved last and, when a feature
+    stayed off, the message that says why.
+    """
+    missing = spotify_grant_needed(s)
+    if not missing:
+        save(s)
+        return s, None
+    held = model.switch_off(s, missing)
+    save(held)
+    if announce is not None:
+        announce(_spotify.grant_waiting_message(missing))
+    try:
+        connect_spotify(s.spotify_client_id, model.spotify_features(s))
+    except Exception as e:  # declined, timed out, port taken: all leave it off
+        return held, _spotify.grant_declined_message(missing, str(e))
+    still = spotify_grant_needed(s)
+    if still:
+        # Spotify grants all or nothing, so this is normally `held` again.
+        narrower = model.switch_off(s, still)
+        if narrower != held:
+            save(narrower)
+        return narrower, _spotify.grant_declined_message(
+            still, "the sign-in came back without it"
+        )
+    save(s)
+    return s, None
 
 
 def create_counter_sheet() -> CreatedSpreadsheet:

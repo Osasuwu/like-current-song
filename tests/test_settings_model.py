@@ -387,7 +387,7 @@ def test_connect_spotify_uses_provider_factory(tmp_paths, monkeypatch) -> None:
 
     assert not services.spotify_connected("")
     services.connect_spotify("  cid  ")
-    assert seen == ["cid"] and fake.calls == [{}]
+    assert seen == ["cid"] and fake.calls == [{"features": ()}]
     assert services.spotify_connected("cid")
     with pytest.raises(ValueError):
         services.connect_spotify(" ")
