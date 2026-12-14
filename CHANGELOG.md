@@ -53,6 +53,15 @@ you sign in from its Settings window.
   sheet that cannot be reached leaves the deletion pending: the window says
   so, and the tray retries it at start and every hour. A running tray stops
   using the deleted tokens and restarts without them.
+- **Android: Spotify is asked only for the permissions the switched-on features
+  use (#322).** A fresh sign-in with every extra action off asks for what
+  liking needs (`user-read-playback-state`, `user-library-modify`,
+  `user-library-read`). Switching on the like playlist, archive clean-up, the
+  best playlist or follow-artist opens Spotify's consent page for the
+  permission that feature adds; declining leaves it off and says why. A
+  sign-in from an earlier version keeps working with no new sign-in.
+  `docs/privacy.html` lists which permission each feature uses. The desktop
+  half still asks for every permission at sign-in.
 
 ## [1.6.0] - 2026-12-03
 

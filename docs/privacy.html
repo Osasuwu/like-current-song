@@ -37,34 +37,43 @@
 <h2>What the app accesses</h2>
 
 <p>
-  When you connect an account, the app asks that service for one fixed set of
-  permissions. The set is the same for everyone and is requested in full at sign-in,
-  whether or not you later switch on the optional features — the in-app toggles control
-  what the app <em>does</em>, not what it is allowed to do.
+  When you connect an account, the app asks that service for the permissions listed
+  below. On Android, Spotify is asked only for what the features you have switched on
+  use; everything else asks for one fixed set at sign-in.
 </p>
 
 <h3>Spotify</h3>
 
-<p>The app requests, and the consent screen lists:</p>
+<p>The consent screen lists only the permissions of the features that are on:</p>
 
 <ul>
-  <li><strong>What is playing right now</strong>
-      (<code>user-read-playback-state</code>) — to know which song to save.</li>
-  <li><strong>Your saved tracks</strong>, read and write
-      (<code>user-library-read</code>, <code>user-library-modify</code>) — to add the
-      song, and to check whether it is already there.</li>
-  <li><strong>Your playlists</strong>, read and write
+  <li><strong>Liking</strong> (always):
+      <strong>what is playing right now</strong>
+      (<code>user-read-playback-state</code>) — to know which song to save; and
+      <strong>your saved tracks</strong>, read and write
+      (<code>user-library-modify</code>, <code>user-library-read</code>) — to add the
+      song, and to check whether it was already there, so an undo keeps a save you
+      made yourself.</li>
+  <li><strong>Playlist actions</strong> — the like playlist, archive clean-up and the
+      best playlist: <strong>your playlists</strong>, read and write
       (<code>playlist-read-private</code>, <code>playlist-read-collaborative</code>,
-      <code>playlist-modify-private</code>, <code>playlist-modify-public</code>) and
-      <strong>following artists</strong> (<code>user-follow-modify</code>, and
-      <code>user-follow-read</code> on desktop).</li>
+      <code>playlist-modify-private</code>, <code>playlist-modify-public</code>) — to
+      find the playlist by name, create it if it is missing, and add or remove the
+      song.</li>
+  <li><strong>Follow artist</strong>: <strong>following artists</strong>
+      (<code>user-follow-modify</code>, and <code>user-follow-read</code> on desktop)
+      — to follow the artist, and to undo that follow.</li>
 </ul>
 
 <p>
-  The playlist and follow permissions are used only by the optional extra actions —
-  archive clean-up, best playlist and follow-artist. If you leave those switched off,
-  the app never calls them, but the permission is still granted at sign-in, and you can
-  see and revoke it at any time (see below).
+  On Android a fresh sign-in asks only for the liking permissions, plus those of any
+  feature already switched on. Switching a feature on later opens Spotify's consent
+  page for the one permission group it adds; if you decline, the feature stays off and
+  the app says why. A sign-in made before this change keeps the full set it was given
+  and keeps working, with no new sign-in; switching a feature off does not take a
+  permission back until you next sign in. The desktop app still asks for every
+  permission above at sign-in. You can see and revoke what was granted at any time
+  (see below).
 </p>
 
 <h3>YouTube Music</h3>

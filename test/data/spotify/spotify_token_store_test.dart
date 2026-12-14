@@ -28,16 +28,43 @@ void main() {
       expiresAtEpochSec: 1700000000,
     );
 
+    await store.saveGrantedScopes('user-library-read');
+
     await store.clear();
 
     expect(await store.readAccessToken(), isNull);
     expect(await store.readRefreshToken(), isNull);
     expect(await store.readExpiryEpochSec(), isNull);
+    expect(await store.readGrantedScopes(), isNull);
     expect(
       await store.readClientId(),
       'client-abc',
       reason: 'reconnecting should not mean retyping the client ID',
     );
+  });
+
+  group('granted scopes', () {
+    test('a store never told reads null: a sign-in from before #322', () async {
+      await store.save(
+        accessToken: 'access',
+        refreshToken: 'refresh',
+        expiresAtEpochSec: 1700000000,
+      );
+
+      expect(await store.readGrantedScopes(), isNull);
+    });
+
+    test('what Spotify granted reads back as a set', () async {
+      await store.saveGrantedScopes(
+        'user-read-playback-state user-library-modify user-library-read',
+      );
+
+      expect(await store.readGrantedScopes(), {
+        'user-read-playback-state',
+        'user-library-modify',
+        'user-library-read',
+      });
+    });
   });
 
   group('seeding from a --dart-define build', () {
