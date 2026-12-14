@@ -28,6 +28,11 @@ class SpotifyDataPurgeTest {
         values[AppConstants.KEY_TRACK_LAST_LIKED_AT] = """{"sp-track":10,"ytmusic:yt-track":20}"""
         values[AppConstants.KEY_ARTIST_LIKED_TRACKS] =
             """{"sp-artist":["sp-track"],"ytmusic:yt-artist":["ytmusic:yt-track"]}"""
+        // The dates #328 keeps beside the counters, keyed by the same ids.
+        values[AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT] = """{"sp-track":11,"ytmusic:yt-track":21}"""
+        values[AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT] = """{"sp-artist":12,"ytmusic:yt-artist":22}"""
+        values[AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT] =
+            """{"sp-artist":{"sp-track":13},"ytmusic:yt-artist":{"ytmusic:yt-track":23}}"""
         values[AppConstants.KEY_FOLLOWED_ARTISTS] = """["sp-artist","ytmusic:yt-artist"]"""
         values[AppConstants.KEY_PROMOTED_TRACKS] = """["sp-track","ytmusic:yt-track"]"""
         values[AppConstants.KEY_UNDO_JOURNAL] = """[{"id":"p1","trackId":"sp-track"}]"""
@@ -51,6 +56,18 @@ class SpotifyDataPurgeTest {
         assertEquals(
             """{"ytmusic:yt-artist":["ytmusic:yt-track"]}""",
             prefs.values[AppConstants.KEY_ARTIST_LIKED_TRACKS],
+        )
+        assertEquals(
+            """{"ytmusic:yt-track":21}""",
+            prefs.values[AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT],
+        )
+        assertEquals(
+            """{"ytmusic:yt-artist":22}""",
+            prefs.values[AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT],
+        )
+        assertEquals(
+            """{"ytmusic:yt-artist":{"ytmusic:yt-track":23}}""",
+            prefs.values[AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT],
         )
         assertEquals("""["ytmusic:yt-artist"]""", prefs.values[AppConstants.KEY_FOLLOWED_ARTISTS])
         assertEquals("""["ytmusic:yt-track"]""", prefs.values[AppConstants.KEY_PROMOTED_TRACKS])
