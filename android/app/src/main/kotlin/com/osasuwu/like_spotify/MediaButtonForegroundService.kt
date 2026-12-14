@@ -107,6 +107,9 @@ class MediaButtonForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        // The listener starting at boot is an app run as well, for someone who
+        // never opens the app: the local counters past 180 days go (#328).
+        runCatching { LocalCounters.expire(prefs(), System.currentTimeMillis()) }
         createNotificationChannel()
         LocalBroadcastManager.getInstance(this).registerReceiver(
             listenerStateReceiver,

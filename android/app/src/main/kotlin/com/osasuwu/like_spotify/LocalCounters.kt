@@ -17,6 +17,10 @@ import org.json.JSONObject
  * working for anyone who used both (#197). Dart now reaches these maps over the
  * service method channel instead, which makes this the only copy.
  *
+ * The counts, the last-liked stamps and the distinct tracks per artist expire
+ * 180 days after the last like that wrote them ([expire], #328); the
+ * followed-artist and promoted-track sets do not.
+ *
  * The JSON shaping is pure and unit-tested; the [SharedPreferences] shell
  * around it is a thin wrapper, the same split [BackgroundLog] uses. Every
  * read-modify-write is synchronized, because the background worker and the
@@ -134,11 +138,19 @@ object LocalCounters {
 
     fun count(prefs: SharedPreferences, kind: Kind, id: String): Int = counts(prefs, kind)[id] ?: 0
 
-    /** The count for [id], one higher than before, stored and returned. */
+    /**
+     * The count for [id], one higher than before, stored and returned. The
+     * entry is dated [now], so it lives [CounterRetention.RETENTION_MILLIS]
+     * from this like (#328).
+     */
     @Synchronized
     fun increment(prefs: SharedPreferences, kind: Kind, id: String, now: Long = System.currentTimeMillis()): Int {
         val updated = incremented(prefs.getString(kind.prefsKey, null), id)
-        prefs.edit().putString(kind.prefsKey, encode(updated)).apply()
+        val stamps = parseTimestamps(prefs.getString(kind.stampsKey, null)) + (id to now)
+        prefs.edit()
+            .putString(kind.prefsKey, encode(updated))
+            .putString(kind.stampsKey, encode(stamps))
+            .apply()
         return updated.getValue(id)
     }
 
@@ -146,6 +158,11 @@ object LocalCounters {
      * The count for [id], one lower, stored and returned (#272): the undo of
      * an [increment]. Never below zero, and a count that reaches zero leaves
      * the map, so an undone first like reads exactly as before the press.
+     *
+     * A count that stays is dated [now], the way the sheet's decrement
+     * rewrites `updated_at`; one that leaves takes its date along. An id with
+     * no count -- never liked, or swept by [expire] -- writes nothing, so an
+     * undo of an expired like fails soft.
      */
     @Synchronized
     fun decrement(prefs: SharedPreferences, kind: Kind, id: String, now: Long = System.currentTimeMillis()): Int {
@@ -153,7 +170,12 @@ object LocalCounters {
         val current = counts[id] ?: return 0
         val next = current - 1
         val updated = if (next > 0) counts + (id to next) else counts - id
-        prefs.edit().putString(kind.prefsKey, encode(updated)).apply()
+        val stamps = parseTimestamps(prefs.getString(kind.stampsKey, null))
+        val restamped = if (next > 0) stamps + (id to now) else stamps - id
+        prefs.edit()
+            .putString(kind.prefsKey, encode(updated))
+            .putString(kind.stampsKey, encode(restamped))
+            .apply()
         return next.coerceAtLeast(0)
     }
 
@@ -261,6 +283,10 @@ object LocalCounters {
      * [onAdded] runs only when the track was new to the artist here, so an
      * undo journals (#273) a track it may take away, never one the artist
      * already had.
+     *
+     * The pair is dated [now] on every like, a repeat included, so a track
+     * stays in the set [CounterRetention.RETENTION_MILLIS] past its last like
+     * (#328).
      */
     @Synchronized
     fun recordArtistTrack(
@@ -273,8 +299,14 @@ object LocalCounters {
         val all = parseArtistTracks(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS, null))
         val known = all[artistKey] ?: emptySet()
         val tracks = known + trackId
+        val stamps = parseArtistTrackStamps(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, null))
+        val artistStamps = (stamps[artistKey] ?: emptyMap()) + (trackId to now)
         prefs.edit()
             .putString(AppConstants.KEY_ARTIST_LIKED_TRACKS, encodeArtistTracks(all + (artistKey to tracks)))
+            .putString(
+                AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT,
+                encodeArtistTrackStamps(stamps + (artistKey to artistStamps)),
+            )
             .apply()
         if (trackId !in known) onAdded()
         return tracks.size
@@ -304,14 +336,21 @@ object LocalCounters {
 
     /**
      * Takes [trackId] back out of the artist's distinct tracks, for the like
-     * that added it and was then undone (#273).
+     * that added it and was then undone (#273). Its date goes with it. An
+     * artist [expire] swept already writes nothing.
      */
     @Synchronized
     fun forgetArtistTrack(prefs: SharedPreferences, artistKey: String, trackId: String) {
         val all = parseArtistTracks(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS, null))
         val tracks = all[artistKey] ?: return
+        val stamps = parseArtistTrackStamps(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, null))
+        val artistStamps = (stamps[artistKey] ?: emptyMap()) - trackId
         prefs.edit()
             .putString(AppConstants.KEY_ARTIST_LIKED_TRACKS, encodeArtistTracks(all + (artistKey to (tracks - trackId))))
+            .putString(
+                AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT,
+                encodeArtistTrackStamps(stamps + (artistKey to artistStamps)),
+            )
             .apply()
     }
 
@@ -354,13 +393,126 @@ object LocalCounters {
     }
 
     // ---- Retention (#328) ----------------------------------------------
+    //
+    // Every entry of the track and artist counts, of the artist-track set and
+    // of the last-liked map lives CounterSheetSchema.RETENTION_DAYS (180)
+    // after the last like or undo that wrote it, like the sheet's rows (#321).
+    // The counts and the set keep their dates in a map beside them, keyed the
+    // same way; the last-liked map is its own date. The followed-artist and
+    // promoted-track sets are not swept: the owner kept them as long as their
+    // feature is on, and after it is turned off, because they are what stops
+    // the app following again an artist the user unfollowed (#328).
 
     /** The dates of [AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT], artist -> track -> epoch ms. Degrades to empty. */
-    fun parseArtistTrackStamps(raw: String?): Map<String, Map<String, Long>> = emptyMap()
+    fun parseArtistTrackStamps(raw: String?): Map<String, Map<String, Long>> {
+        val json = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+        val out = LinkedHashMap<String, Map<String, Long>>(json.length())
+        json.keys().forEach { key -> out[key] = parseTimestamps(json.optJSONObject(key)?.toString()) }
+        return out
+    }
 
-    /** Drops every local entry past [CounterRetention.RETENTION_MILLIS] at [now]. */
+    fun encodeArtistTrackStamps(stamps: Map<String, Map<String, Long>>): String {
+        val json = JSONObject()
+        stamps.forEach { (artist, dates) -> json.put(artist, JSONObject(encode(dates))) }
+        return json.toString()
+    }
+
+    /**
+     * [counts] without the entries past retention at [now], and the dates of
+     * those that stay.
+     *
+     * An entry [stamps] does not date was written before dates were kept (or
+     * its date map was unreadable). It is dated [legacyDate] when that knows
+     * better -- a track's last like -- and otherwise [now], so it lives 180
+     * days from the first sweep instead of being dropped unseen.
+     */
+    fun sweptCounts(
+        counts: Map<String, Int>,
+        stamps: Map<String, Long>,
+        now: Long,
+        legacyDate: (String) -> Long? = { null },
+    ): Pair<Map<String, Int>, Map<String, Long>> {
+        val keptCounts = LinkedHashMap<String, Int>()
+        val keptStamps = LinkedHashMap<String, Long>()
+        counts.forEach { (id, count) ->
+            val stampedAt = stamps[id]?.takeIf { it > 0L } ?: legacyDate(id) ?: now
+            if (CounterRetention.isExpired(stampedAt, now)) return@forEach
+            keptCounts[id] = count
+            keptStamps[id] = stampedAt
+        }
+        return keptCounts to keptStamps
+    }
+
+    /**
+     * [tracks] without the pairs past retention at [now], and the dates of
+     * those that stay; an artist left with no track leaves the map. An
+     * undated pair is dated [now], as in [sweptCounts].
+     */
+    fun sweptArtistTracks(
+        tracks: Map<String, Set<String>>,
+        stamps: Map<String, Map<String, Long>>,
+        now: Long,
+    ): Pair<Map<String, Set<String>>, Map<String, Map<String, Long>>> {
+        val keptTracks = LinkedHashMap<String, Set<String>>()
+        val keptStamps = LinkedHashMap<String, Map<String, Long>>()
+        tracks.forEach { (artist, ids) ->
+            val dated = LinkedHashMap<String, Long>()
+            ids.forEach { id ->
+                val stampedAt = stamps[artist]?.get(id)?.takeIf { it > 0L } ?: now
+                if (!CounterRetention.isExpired(stampedAt, now)) dated[id] = stampedAt
+            }
+            if (dated.isEmpty()) return@forEach
+            keptTracks[artist] = LinkedHashSet(dated.keys)
+            keptStamps[artist] = dated
+        }
+        return keptTracks to keptStamps
+    }
+
+    /** The last-liked map without the stamps past retention at [now], or unreadable ones. */
+    fun sweptLastLiked(stamps: Map<String, Long>, now: Long): Map<String, Long> =
+        stamps.filterValues { it > 0L && !CounterRetention.isExpired(it, now) }
+
+    /**
+     * Drops every local entry past retention at [now], and dates the undated
+     * ones, in one write; writes nothing when nothing changed.
+     *
+     * Run at every app start, at the start of every background like or undo,
+     * and before each counter read the app makes over the channel, so the
+     * like result and the diagnostics export never show an expired count.
+     */
     @Synchronized
     fun expire(prefs: SharedPreferences, now: Long) {
+        val editor = prefs.edit()
+        var changed = false
+        fun put(key: String, value: String) {
+            editor.putString(key, value)
+            changed = true
+        }
+
+        // Read before it is swept: it dates the undated track counts.
+        val lastLiked = parseTimestamps(prefs.getString(AppConstants.KEY_TRACK_LAST_LIKED_AT, null))
+
+        Kind.values().forEach { kind ->
+            val counts = counts(prefs, kind)
+            val stamps = parseTimestamps(prefs.getString(kind.stampsKey, null))
+            val legacyDate = { id: String -> if (kind == Kind.TRACK) lastLiked[id]?.takeIf { it > 0L } else null }
+            val (keptCounts, keptStamps) = sweptCounts(counts, stamps, now, legacyDate)
+            if (keptCounts != counts) put(kind.prefsKey, encode(keptCounts))
+            if (keptStamps != stamps) put(kind.stampsKey, encode(keptStamps))
+        }
+
+        val keptLiked = sweptLastLiked(lastLiked, now)
+        if (keptLiked != lastLiked) put(AppConstants.KEY_TRACK_LAST_LIKED_AT, encode(keptLiked))
+
+        val tracks = parseArtistTracks(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS, null))
+        val trackStamps = parseArtistTrackStamps(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, null))
+        val (keptTracks, keptTrackStamps) = sweptArtistTracks(tracks, trackStamps, now)
+        if (keptTracks != tracks) put(AppConstants.KEY_ARTIST_LIKED_TRACKS, encodeArtistTracks(keptTracks))
+        if (keptTrackStamps != trackStamps) {
+            put(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, encodeArtistTrackStamps(keptTrackStamps))
+        }
+
+        if (changed) editor.apply()
     }
 
     // ---- Migration ----------------------------------------------
