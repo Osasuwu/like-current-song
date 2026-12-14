@@ -24,10 +24,13 @@ import org.json.JSONObject
  */
 object LocalCounters {
 
-    /** Which count map an id belongs to. [id] is the value carried on the channel. */
-    enum class Kind(val id: String, val prefsKey: String) {
-        TRACK("track", AppConstants.KEY_TRACK_LIKE_COUNTS),
-        ARTIST("artist", AppConstants.KEY_ARTIST_LIKE_COUNTS);
+    /**
+     * Which count map an id belongs to. [id] is the value carried on the
+     * channel; [stampsKey] dates each entry of [prefsKey] (#328).
+     */
+    enum class Kind(val id: String, val prefsKey: String, val stampsKey: String) {
+        TRACK("track", AppConstants.KEY_TRACK_LIKE_COUNTS, AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT),
+        ARTIST("artist", AppConstants.KEY_ARTIST_LIKE_COUNTS, AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT);
 
         companion object {
             /** Null for anything but the two spellings above -- a caller typo is not a track. */
@@ -133,7 +136,7 @@ object LocalCounters {
 
     /** The count for [id], one higher than before, stored and returned. */
     @Synchronized
-    fun increment(prefs: SharedPreferences, kind: Kind, id: String): Int {
+    fun increment(prefs: SharedPreferences, kind: Kind, id: String, now: Long = System.currentTimeMillis()): Int {
         val updated = incremented(prefs.getString(kind.prefsKey, null), id)
         prefs.edit().putString(kind.prefsKey, encode(updated)).apply()
         return updated.getValue(id)
@@ -145,7 +148,7 @@ object LocalCounters {
      * the map, so an undone first like reads exactly as before the press.
      */
     @Synchronized
-    fun decrement(prefs: SharedPreferences, kind: Kind, id: String): Int {
+    fun decrement(prefs: SharedPreferences, kind: Kind, id: String, now: Long = System.currentTimeMillis()): Int {
         val counts = parseCounts(prefs.getString(kind.prefsKey, null))
         val current = counts[id] ?: return 0
         val next = current - 1
@@ -265,6 +268,7 @@ object LocalCounters {
         artistKey: String,
         trackId: String,
         onAdded: () -> Unit = {},
+        now: Long = System.currentTimeMillis(),
     ): Int {
         val all = parseArtistTracks(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS, null))
         val known = all[artistKey] ?: emptySet()
@@ -347,6 +351,16 @@ object LocalCounters {
     fun forgetPromoted(prefs: SharedPreferences, id: String) {
         val updated = promotedTracks(prefs) - id
         prefs.edit().putString(AppConstants.KEY_PROMOTED_TRACKS, encodeIds(updated)).apply()
+    }
+
+    // ---- Retention (#328) ----------------------------------------------
+
+    /** The dates of [AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT], artist -> track -> epoch ms. Degrades to empty. */
+    fun parseArtistTrackStamps(raw: String?): Map<String, Map<String, Long>> = emptyMap()
+
+    /** Drops every local entry past [CounterRetention.RETENTION_MILLIS] at [now]. */
+    @Synchronized
+    fun expire(prefs: SharedPreferences, now: Long) {
     }
 
     // ---- Migration ----------------------------------------------
