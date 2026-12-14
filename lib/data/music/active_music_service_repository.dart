@@ -2,7 +2,9 @@ import '../../domain/entities/like_result.dart';
 import '../../domain/entities/music_provider.dart';
 import '../../domain/entities/music_routing.dart';
 import '../../domain/entities/pending_like.dart';
+import '../../domain/entities/rule_config.dart';
 import '../../domain/entities/spotify_auth_state.dart';
+import '../../domain/entities/spotify_feature.dart';
 import '../../domain/entities/track_info.dart';
 import '../../domain/repositories/music_routing_repository.dart';
 import '../../domain/repositories/music_service_repository.dart';
@@ -168,6 +170,28 @@ class ActiveMusicServiceRepository
       if (await repository.handleAuthCallback(uri)) return true;
     }
     return false;
+  }
+
+  /// Asked of every registered service, not just the picked one: the rules
+  /// are global, and automatic routing can send a like to either.
+  @override
+  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config) async {
+    final waiting = <SpotifyFeature>{};
+    for (final repository in _repositories.values) {
+      waiting.addAll(await repository.featuresAwaitingGrant(config));
+    }
+    return waiting;
+  }
+
+  /// Signs in again to the first service that is missing something.
+  @override
+  Future<void> requestGrant(RuleConfig config) async {
+    for (final repository in _repositories.values) {
+      if ((await repository.featuresAwaitingGrant(config)).isNotEmpty) {
+        await repository.requestGrant(config);
+        return;
+      }
+    }
   }
 
   @override

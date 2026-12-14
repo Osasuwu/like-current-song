@@ -3,10 +3,15 @@ class SpotifyTokenResponse {
   final String refreshToken;
   final int expiresInSec;
 
+  /// The space-separated scopes Spotify granted this token, or null when the
+  /// response left the field out.
+  final String? scope;
+
   const SpotifyTokenResponse({
     required this.accessToken,
     required this.refreshToken,
     required this.expiresInSec,
+    this.scope,
   });
 }
 

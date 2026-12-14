@@ -13,6 +13,18 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+### Changed
+
+- **Android: Spotify is asked only for the permissions the switched-on features
+  use (#322).** A fresh sign-in with every extra action off asks for what
+  liking needs (`user-read-playback-state`, `user-library-modify`,
+  `user-library-read`). Switching on the like playlist, archive clean-up, the
+  best playlist or follow-artist opens Spotify's consent page for the
+  permission that feature adds; declining leaves it off and says why. A
+  sign-in from an earlier version keeps working with no new sign-in.
+  `docs/privacy.html` lists which permission each feature uses. The desktop
+  half still asks for every permission at sign-in.
+
 ## [1.6.0] - 2026-12-03
 
 Desktop hotkeys that no longer go dead after hours of running, a Restart

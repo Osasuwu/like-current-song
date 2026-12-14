@@ -5,7 +5,9 @@ import '../../domain/entities/like_result.dart';
 import '../../domain/entities/music_provider.dart';
 import '../../domain/entities/music_service_exceptions.dart';
 import '../../domain/entities/pending_like.dart';
+import '../../domain/entities/rule_config.dart';
 import '../../domain/entities/spotify_auth_state.dart';
+import '../../domain/entities/spotify_feature.dart';
 import '../../domain/entities/track_info.dart';
 import '../../domain/repositories/device_sign_in_repository.dart';
 import '../../domain/repositories/music_service_repository.dart';
@@ -238,6 +240,15 @@ class YouTubeMusicServiceRepository
 
   @override
   Future<bool> handleAuthCallback(Uri uri) async => false;
+
+  /// YouTube Music asks for one fixed pair of scopes at sign-in; no rule adds
+  /// to them.
+  @override
+  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config) async =>
+      const <SpotifyFeature>{};
+
+  @override
+  Future<void> requestGrant(RuleConfig config) async {}
 
   @override
   Future<LikeResult> likeCurrentTrack() async {

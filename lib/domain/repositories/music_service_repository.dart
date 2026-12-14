@@ -1,6 +1,8 @@
 import '../entities/like_result.dart';
 import '../entities/pending_like.dart';
+import '../entities/rule_config.dart';
 import '../entities/spotify_auth_state.dart';
+import '../entities/spotify_feature.dart';
 import '../entities/track_info.dart';
 
 /// One music service (Spotify, YouTube Music, ...) as seen by the app.
@@ -25,6 +27,15 @@ abstract class MusicServiceRepository {
   /// Offers an incoming deep link to the service. Returns true when it was
   /// this service's sign-in callback and sign-in completed.
   Future<bool> handleAuthCallback(Uri uri);
+
+  /// The features [config] switches on that this service's sign-in was not
+  /// granted (#322). Empty when nothing is missing, when nobody is signed in
+  /// (the next sign-in asks for them) and for a service without such grants.
+  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config);
+
+  /// Sends the user to sign in again for what [config] switches on. The
+  /// answer comes back through [handleAuthCallback].
+  Future<void> requestGrant(RuleConfig config);
 
   Future<LikeResult> likeCurrentTrack();
   Future<LikeResult> likeTrack(TrackInfo trackInfo);
