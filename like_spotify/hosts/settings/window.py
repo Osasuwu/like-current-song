@@ -91,6 +91,7 @@ class SettingsWindow:
         self.v_yt_id = tk.StringVar(value=yt_id)
         self.v_yt_secret = tk.StringVar(value=yt_secret)
         self.v_account = tk.StringVar()
+        self.v_spotify_deletion = tk.StringVar()  # #323: shown while pending
 
         self.v_like_dest = tk.StringVar(value=s.like_destination)
         self.v_like_playlist = tk.StringVar(value=s.like_playlist)
@@ -281,6 +282,16 @@ class SettingsWindow:
             1,
         )
         self._link(self.spotify_frame, "Open the Spotify dashboard", services.SPOTIFY_DASHBOARD_URL, 2)
+        # #323: disconnecting deletes the Spotify data, here and on the sheet.
+        forget = ttk.Frame(self.spotify_frame)
+        forget.grid(row=3, column=0, columnspan=3, sticky="ew")
+        forget.columnconfigure(0, weight=1)
+        ttk.Label(
+            forget, textvariable=self.v_spotify_deletion, foreground="#a60", wraplength=_HINT_WRAP
+        ).grid(row=0, column=0, sticky="w", **_PAD)
+        ttk.Button(
+            forget, text="Disconnect and delete data…", command=self._on_disconnect_spotify
+        ).grid(row=0, column=1, sticky="e", **_PAD)
 
         # YouTube Music account
         self.yt_frame = ttk.Frame(box)
@@ -482,6 +493,12 @@ class SettingsWindow:
             connected = services.spotify_connected(self.v_spotify_id.get())
         self.v_account.set("✓ Connected" if connected else "Not connected")
         self.connect_button.configure(text="Reconnect…" if connected else "Connect…")
+        self.v_spotify_deletion.set(
+            "Deleting your Spotify data from the counter sheet is pending. The "
+            "tray retries every hour; press Disconnect again to retry now."
+            if services.spotify_deletion_pending()
+            else ""
+        )
 
     def _on_like_destination_change(self) -> None:
         """Grey the playlist field out while likes only go to the service.
@@ -548,6 +565,24 @@ class SettingsWindow:
         else:
             fn = lambda: services.connect_spotify(self.v_spotify_id.get())  # noqa: E731
         self._run_connect("account", fn)
+
+    def _on_disconnect_spotify(self) -> None:
+        if not messagebox.askyesno(
+            _TITLE,
+            "Disconnect Spotify and delete your Spotify data?\n\n"
+            "This signs you out of Spotify and deletes, on this computer, the "
+            "Spotify tokens, the like-cooldown record, the record of artists "
+            "followed and tracks promoted, and the log. Your rows on the "
+            "counter sheet are cleared as soon as the sheet can be reached. "
+            "YouTube Music's records stay. This cannot be undone.",
+            parent=self.root,
+        ):
+            return
+        self._run_connect(
+            "disconnect_spotify",
+            services.disconnect_spotify,
+            status="Deleting your Spotify data…",
+        )
 
     def _on_connect_sheets(self) -> None:
         self._run_connect(
@@ -625,6 +660,8 @@ class SettingsWindow:
             )
         elif kind == "sheets":
             self.v_status.set("Google connected. Save to keep your settings.")
+        elif kind == "disconnect_spotify":
+            self.v_status.set(result)
         else:
             self.v_status.set("Account connected. Save to keep your settings.")
         self._refresh_account_status()

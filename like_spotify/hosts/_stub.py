@@ -7,6 +7,7 @@ stub host wires up:
     - `--setup` / `--config` (identical to Windows)
     - `like-current-song like-once`    → single like via OneShotCliTrigger
     - `like-current-song discard-once` → dislike and/or un-archive, no like
+    - `like-current-song disconnect-spotify` → delete the Spotify data (#323)
 
 The long-lived `run` command prints a friendly message and exits with a
 non-zero code — full tray + global-hotkey support on mac/linux is left
@@ -154,6 +155,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run_like_once()
     if args.command == "discard-once":
         return _run_discard_once()
+    if args.command == "disconnect-spotify":
+        from . import _spotify_data
+
+        return _spotify_data.run_cli()
 
     # Default `run` on a non-tray platform: tell the user what works.
     print(_no_tray_message(), file=sys.stderr)

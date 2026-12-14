@@ -614,6 +614,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                        README has told people to bind it in AutoHotkey /
                        Stream Deck since #43. Normalised to `discard-once`
                        here, so hosts only ever see the new name.
+        disconnect-spotify — sign out of Spotify and delete the Spotify data
+                       (#323): here at once, on the counter sheet as soon as
+                       it answers (see `hosts/_spotify_data.py`).
 
     Flags (back-compat with the original tray launcher):
         --setup    — interactive Client ID + browser OAuth.
@@ -625,13 +628,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "like-once", "discard-once", "remove-once"],
+        choices=["run", "like-once", "discard-once", "remove-once", "disconnect-spotify"],
         help=(
             "run (default) — start the long-lived host (tray on Windows). "
             "like-once — perform a single like and exit. "
             "discard-once — dislike the current track and remove it from "
             "the archive playlist, without liking it "
-            "(remove-once is a deprecated alias)."
+            "(remove-once is a deprecated alias). "
+            "disconnect-spotify — sign out of Spotify and delete your Spotify "
+            "data, on this computer and on the counter sheet."
         ),
     )
     p.add_argument("--setup", action="store_true", help="Interactive setup wizard.")
