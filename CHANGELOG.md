@@ -22,8 +22,16 @@ you sign in from its Settings window.
   best playlist or follow-artist opens Spotify's consent page for the
   permission that feature adds; declining leaves it off and says why. A
   sign-in from an earlier version keeps working with no new sign-in.
-  `docs/privacy.html` lists which permission each feature uses. The desktop
-  half still asks for every permission at sign-in.
+  `docs/privacy.html` lists which permission each feature uses.
+- **Desktop: Spotify is asked only for the permissions the switched-on
+  features use (#322).** A sign-in with every extra action off asks for what
+  liking needs. Saving the like playlist, archive clean-up, the best playlist
+  or follow-artist on in the Settings window, or switching one on in
+  `--setup`, opens Spotify's consent page for the permissions it adds
+  (`playlist-*`, or `user-follow-modify` and `user-follow-read`). The feature
+  stays off until Spotify grants them, and declining leaves it off and says
+  why. The granted set is kept in `spotify_token.json`; a sign-in from an
+  earlier version keeps working with no new sign-in.
 
 ## [1.6.0] - 2026-12-03
 
