@@ -106,6 +106,7 @@ class MediaButtonForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         createNotificationChannel()
         LocalBroadcastManager.getInstance(this).registerReceiver(
             listenerStateReceiver,
@@ -200,6 +201,7 @@ class MediaButtonForegroundService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        isRunning = false
         mainHandler.removeCallbacks(undoWindowCheck)
         prefs().unregisterOnSharedPreferenceChangeListener(journalListener)
         runCatching { unregisterReceiver(screenReceiver) }
@@ -644,6 +646,16 @@ class MediaButtonForegroundService : Service() {
         private const val GRANT_ACCESS_REQUEST_CODE = 6
         private const val UNDO_REQUEST_CODE = 7
         private const val RESTART_DELAY_MS = 1000L
+
+        /**
+         * Whether an instance of this service is alive in this process. The
+         * saved `service_enabled` flag can't say that: it outlives the process,
+         * so after an update or a refused boot start it reads on while nothing
+         * runs (#304). A fresh process starts at false.
+         */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
 
         /**
          * Tells a running service that notification access was granted or

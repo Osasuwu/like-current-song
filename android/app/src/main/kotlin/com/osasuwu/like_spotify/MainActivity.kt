@@ -54,8 +54,16 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 				}
 
 				"isServiceEnabled" -> {
+					// The saved flag is the user's wish; after an update or an
+					// OEM-refused boot start nothing runs behind it (#304).
 					val enabled = prefs().getBoolean(AppConstants.KEY_SERVICE_ENABLED, false)
-					result.success(enabled)
+					result.success(
+						ListenerResume.isListening(
+							enabled = enabled,
+							running = MediaButtonForegroundService.isRunning,
+							start = ::startListenerService,
+						)
+					)
 				}
 
 				"setTriggerConfig" -> {
