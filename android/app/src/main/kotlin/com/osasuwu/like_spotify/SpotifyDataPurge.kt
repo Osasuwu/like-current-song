@@ -82,6 +82,9 @@ object SpotifyDataPurge {
                 AppConstants.KEY_TRACK_LIKE_COUNTS,
                 AppConstants.KEY_ARTIST_LIKE_COUNTS,
                 AppConstants.KEY_TRACK_LAST_LIKED_AT,
+                // The dates #328 keeps beside the counters hold the same ids.
+                AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT,
+                AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT,
             ).forEach { key ->
                 val kept = LocalCounters.parseTimestamps(prefs.getString(key, null)).filterKeys { !isSpotifyKey(it) }
                 editor.putString(key, LocalCounters.encode(kept))
@@ -90,6 +93,13 @@ object SpotifyDataPurge {
             editor.putString(
                 AppConstants.KEY_ARTIST_LIKED_TRACKS,
                 LocalCounters.encodeArtistTracks(tracks.filterKeys { !isSpotifyKey(it) }),
+            )
+            val trackStamps = LocalCounters.parseArtistTrackStamps(
+                prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, null),
+            )
+            editor.putString(
+                AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT,
+                LocalCounters.encodeArtistTrackStamps(trackStamps.filterKeys { !isSpotifyKey(it) }),
             )
             listOf(AppConstants.KEY_FOLLOWED_ARTISTS, AppConstants.KEY_PROMOTED_TRACKS).forEach { key ->
                 val kept = LocalCounters.parseIds(prefs.getString(key, null)).filterNot { isSpotifyKey(it) }.toSet()
