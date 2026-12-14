@@ -42,6 +42,9 @@ class AppState {
   /// Whether a Spotify disconnect's deletion of the user's counter-sheet
   /// rows is still waiting for the sheet to answer (#323).
   final bool spotifySheetDeletionPending;
+  /// Whether the current version of the end-user terms was accepted (#324).
+  /// Spotify's sign-in does not start until it has been.
+  final bool termsAccepted;
 
   /// Whether a headset press can actually reach the trigger. Notification
   /// access is not an extra: the media button belongs to the player, so
@@ -86,6 +89,7 @@ class AppState {
     this.pendingLikesCount = 0,
     this.undoWindow,
     this.spotifySheetDeletionPending = false,
+    this.termsAccepted = false,
   });
 
   factory AppState.initial(TriggerConfig config) {
@@ -127,6 +131,7 @@ class AppState {
     UndoWindow? undoWindow,
     bool clearUndoWindow = false,
     bool? spotifySheetDeletionPending,
+    bool? termsAccepted,
   }) {
     return AppState(
       serviceEnabled: serviceEnabled ?? this.serviceEnabled,
@@ -150,6 +155,7 @@ class AppState {
       undoWindow: clearUndoWindow ? null : (undoWindow ?? this.undoWindow),
       spotifySheetDeletionPending:
           spotifySheetDeletionPending ?? this.spotifySheetDeletionPending,
+      termsAccepted: termsAccepted ?? this.termsAccepted,
     );
   }
 }

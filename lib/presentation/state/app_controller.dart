@@ -102,6 +102,8 @@ class AppController extends StateNotifier<AppState> {
       final isMiui = await _platformServiceRepository.isMiuiDevice();
       final musicAppInstalled =
           await _platformServiceRepository.isMusicAppInstalled(musicProvider);
+      final acceptedTermsVersion =
+          await _settingsRepository.loadAcceptedTermsVersion();
       // Before `loadLogs`, so the background stretch is already on the Logs
       // screen at start-up rather than after a manual refresh.
       await _persistBackgroundLogs();
@@ -136,6 +138,7 @@ class AppController extends StateNotifier<AppState> {
         musicAppInstalled: musicAppInstalled,
         ruleConfig: ruleConfig,
         logs: logLines,
+        termsAccepted: acceptedTermsVersion == AppConstants.termsVersion,
       );
 
       // Load pending likes count
@@ -353,8 +356,37 @@ class AppController extends StateNotifier<AppState> {
     );
   }
 
+  /// Records that the user accepted the current end-user terms (#324), which
+  /// is what lets [connectMusicService] start Spotify's sign-in.
+  Future<void> acceptTerms() async {
+    try {
+      await _settingsRepository
+          .saveAcceptedTermsVersion(AppConstants.termsVersion);
+      state = state.copyWith(termsAccepted: true, clearError: true);
+      await addLog(
+        actionType: 'terms_accepted',
+        result: LogResult.success,
+        message: 'Terms of Service accepted '
+            '(version ${AppConstants.termsVersion})',
+      );
+    } catch (error) {
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
   Future<void> connectMusicService() async {
     final name = state.musicProvider.displayName;
+    // Spotify Developer Terms V.11: the user accepts the end-user terms
+    // before signing in. The screen keeps Connect off until then; this is
+    // the same rule for any other caller.
+    if (state.musicProvider == MusicProvider.spotify && !state.termsAccepted) {
+      await addLog(
+        actionType: 'service_connect',
+        result: LogResult.failure,
+        message: 'Accept the Terms of Service before signing in to $name.',
+      );
+      return;
+    }
     try {
       if (!state.musicAppInstalled) {
         await addLog(

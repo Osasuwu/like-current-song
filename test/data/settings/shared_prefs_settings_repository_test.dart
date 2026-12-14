@@ -203,4 +203,40 @@ void main() {
       expect(await later.loadLogs(), isEmpty);
     });
   });
+
+  group('accepted terms version (#324)', () {
+    test('a fresh install has accepted no version', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+
+      expect(await repo.loadAcceptedTermsVersion(), isNull);
+    });
+
+    test('an accepted version is read back by a later instance, with when',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+
+      await repo.saveAcceptedTermsVersion('2026-12-14');
+
+      expect(
+        await SharedPrefsSettingsRepository().loadAcceptedTermsVersion(),
+        '2026-12-14',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('accepted_terms_version'), '2026-12-14');
+      // When it was accepted is kept beside the version, as a record.
+      final at = DateTime.tryParse(prefs.getString('accepted_terms_at') ?? '');
+      expect(at, isNotNull);
+      expect(at!.isUtc, isTrue);
+    });
+
+    test('accepting a newer version replaces the older one', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'accepted_terms_version': '2020-01-01',
+      });
+
+      await repo.saveAcceptedTermsVersion('2026-12-14');
+
+      expect(await repo.loadAcceptedTermsVersion(), '2026-12-14');
+    });
+  });
 }

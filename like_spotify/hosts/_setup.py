@@ -186,6 +186,7 @@ def _setup_spotify(cfg: dict, *, reauth: bool) -> None:
         print("  ✓ Spotify tokens already saved — skipping browser auth")
         print("    (use --reauth to force a re-login)")
         return
+    _accept_terms(cfg)
     print("  Opening browser for Spotify authorization (PKCE)…")
     # Only what the config already switches on (#322); a feature switched
     # on in a later step is granted by `_setup_spotify_grant` at the end.
@@ -216,6 +217,29 @@ def _setup_spotify_grant(cfg: dict) -> dict:
     )
     print(f"  ✗ {declined}" if declined else "  ✓ Granted.")
     return settings_model.apply_settings(cfg, final, baseline)
+
+
+def _accept_terms(cfg: dict) -> None:
+    """The end-user terms, accepted before the Spotify sign-in (#324).
+
+    Spotify Developer Terms V.11. Asked once per terms version: an
+    acceptance of the current one is not asked again, an older one is.
+    Saved straight away, so the record exists before the browser opens.
+    """
+    if _common.terms_accepted(cfg):
+        return
+    print(
+        "  Before signing in to Spotify, read the Terms of Service:\n"
+        f"  {_common.TERMS_URL}\n"
+        "  They include terms Spotify requires every app on its platform to\n"
+        "  pass on to its users."
+    )
+    if not _prompt_yes_no("  Do you accept the Terms of Service?", default=False):
+        raise _SetupAbort(
+            "the Terms of Service must be accepted before signing in to Spotify"
+        )
+    _common.record_terms_acceptance(cfg)
+    _common.save_config(cfg)
 
 
 STORAGE_CHOICES = ["sheets", "none"]

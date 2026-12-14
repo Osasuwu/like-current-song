@@ -246,3 +246,46 @@ def test_disconnect_spotify_button_deletes_after_a_yes_and_shows_what_is_pending
     assert runs == [1]
     assert w.v_status.get() == "done-message"
     assert w.v_spotify_deletion.get() == ""
+
+
+def test_spotify_connect_waits_for_the_terms_box(root, tmp_path, monkeypatch) -> None:
+    """#324: an acceptance of an older terms version shows the box unticked,
+    and Connect starts no Spotify sign-in until it is ticked."""
+    import json
+
+    from like_spotify.hosts import _common
+    from like_spotify.hosts.settings import model, services
+
+    monkeypatch.setattr(_common, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(_common, "SPOTIFY_TOKEN_FILE", tmp_path / "spotify_token.json")
+    monkeypatch.setattr(_common, "GOOGLE_TOKEN_FILE", tmp_path / "google_token.json")
+    monkeypatch.setattr(_common, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
+    monkeypatch.setattr(services, "autostart_enabled", lambda: None)
+    _common.CONFIG_FILE.write_text(
+        json.dumps(
+            {"spotify": {"client_id": "x"}, "terms": {"accepted_version": "2020-01-01"}}
+        ),
+        encoding="utf-8",
+    )
+    signed_in: list = []
+    monkeypatch.setattr(
+        services, "connect_spotify", lambda cid, **kw: signed_in.append((cid, kw))
+    )
+
+    w = window.SettingsWindow(root, model.ConfigDocument(), from_tray=True)
+    started: list = []
+    monkeypatch.setattr(w, "_run_connect", lambda kind, fn, **_kw: started.append(fn))
+    assert w.v_terms.get() is False
+
+    w._on_connect_account()
+
+    assert started == []
+    assert "Terms of Service" in w.v_status.get()
+
+    w.v_terms.set(True)
+    w._on_connect_account()
+
+    (connect,) = started
+    connect()
+    # Nothing extra is switched on, so it asks for the like scopes only (#322).
+    assert signed_in == [("x", {"features": frozenset(), "accept_terms": True})]

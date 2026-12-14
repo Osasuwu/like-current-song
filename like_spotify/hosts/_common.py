@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime as dt
 import json
 import os
 import sys
@@ -106,6 +107,44 @@ def load_config() -> dict:
 def save_config(cfg: dict) -> None:
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+
+# ── End-user terms (#324) ──────────────────────────────────────────────
+#
+# Spotify Developer Terms V.11: users accept an end-user agreement naming
+# Spotify as third-party beneficiary before they sign in. The acceptance is
+# kept in config.json as {"terms": {"accepted_version", "accepted_at"}};
+# only the version decides, so a new version of the page asks again.
+
+TERMS_URL = "https://osasuwu.github.io/like-current-song/terms.html"
+
+#: The `terms-version` meta of docs/terms.html, and the Android app's
+#: `AppConstants.termsVersion`; tests/test_terms_version_parity.py keeps
+#: the three equal.
+TERMS_VERSION = "2026-12-14"
+
+
+class TermsNotAcceptedError(ValueError):
+    """A Spotify sign-in was asked for before the current terms were accepted."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "accept the Terms of Service before signing in to Spotify "
+            f"(read them at {TERMS_URL})"
+        )
+
+
+def terms_accepted(cfg: dict) -> bool:
+    terms = cfg.get("terms")
+    return isinstance(terms, dict) and terms.get("accepted_version") == TERMS_VERSION
+
+
+def record_terms_acceptance(cfg: dict) -> None:
+    """Mark the current terms version as accepted in `cfg`, in place."""
+    cfg["terms"] = {
+        "accepted_version": TERMS_VERSION,
+        "accepted_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+    }
 
 
 # ── Storage / provider builders ────────────────────────────────────────
