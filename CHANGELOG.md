@@ -26,7 +26,9 @@ you sign in from its Settings window.
   browser, and the Settings window has the same box next to the Spotify
   client ID. The app remembers which version you accepted and asks again
   at your next Spotify sign-in after the terms change. If you are already
-  signed in, nothing changes until you next sign in to Spotify.
+  signed in, nothing changes until you next sign in to Spotify; switching
+  on a feature that needs a new Spotify permission (#322) is such a
+  sign-in, and the feature stays off until the terms are accepted.
 
 ### Changed
 
