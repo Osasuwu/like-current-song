@@ -122,6 +122,68 @@ def test_keyboard_check_covers_the_undo_hotkey(monkeypatch) -> None:
     assert problem.startswith("Undo hotkey 'ctrl+alt+y'")
 
 
+def test_save_re_authorizes_spotify_for_a_feature_switched_on(root, tmp_path, monkeypatch) -> None:
+    """#322: Save with follow-artist switched on and a like-only Spotify
+    sign-in opens the consent page for it, then saves it on once granted."""
+    import json
+    import time
+    import types
+
+    from like_spotify.extensions.spotify import SpotifyMusicProvider
+    from like_spotify.hosts import _common
+    from like_spotify.hosts.settings import model, services
+
+    monkeypatch.setattr(_common, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(_common, "SPOTIFY_TOKEN_FILE", tmp_path / "spotify_token.json")
+    monkeypatch.setattr(_common, "GOOGLE_TOKEN_FILE", tmp_path / "google_token.json")
+    monkeypatch.setattr(_common, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
+    monkeypatch.setattr(services, "autostart_enabled", lambda: None)
+    monkeypatch.setitem(sys.modules, "keyboard", types.SimpleNamespace(parse_hotkey=lambda c: None))
+    dialogs: list = []
+    monkeypatch.setattr(window.messagebox, "showinfo", lambda *a, **k: dialogs.append(a))
+    monkeypatch.setattr(window.messagebox, "showerror", lambda *a, **k: dialogs.append(a))
+    closed: list = []
+    monkeypatch.setattr(root, "destroy", lambda: closed.append(True))
+
+    like_only = "user-library-modify user-library-read user-read-playback-state"
+    tokens = {"access_token": "at", "refresh_token": "rt", "expires_at": time.time() + 3600}
+    _common.SPOTIFY_TOKEN_FILE.write_text(
+        json.dumps({**tokens, "scope": like_only}), encoding="utf-8"
+    )
+    _common.CONFIG_FILE.write_text(
+        json.dumps(
+            {
+                "spotify": {"client_id": "x"},
+                "storage": {"backend": "sheets"},
+                "sheets": {"spreadsheet_id": "sheet-1"},
+                "actions": {"follow_artist": {"enabled": False}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    asked: list = []
+
+    def authorize(self, features=()) -> None:  # Spotify grants what it is asked
+        asked.append(frozenset(features))
+        self._tokens = {**tokens, "scope": f"{like_only} user-follow-modify user-follow-read"}
+        _common.SPOTIFY_TOKEN_FILE.write_text(json.dumps(self._tokens), encoding="utf-8")
+
+    monkeypatch.setattr(SpotifyMusicProvider, "authorize", authorize)
+
+    w = window.SettingsWindow(root, model.ConfigDocument(), from_tray=True)
+    w.v_follow_on.set(True)
+    w._on_save()
+    for _ in range(200):  # the grant runs on a worker thread, polled by `after`
+        if closed:
+            break
+        root.update()
+        time.sleep(0.02)
+
+    assert asked == [frozenset({"follow_artist"})]
+    assert closed == [True] and dialogs == []
+    assert _common.load_config()["actions"]["follow_artist"]["enabled"] is True
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the tray registers via RegisterHotKey on Windows")
 def test_keyboard_check_refuses_a_combo_the_tray_cannot_register(monkeypatch) -> None:
     """`keyboard` accepts two plain keys, RegisterHotKey doesn't (#309): the
