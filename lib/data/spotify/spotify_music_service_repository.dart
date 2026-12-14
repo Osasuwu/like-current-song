@@ -220,9 +220,28 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     return getAuthState();
   }
 
+  /// Signs out and deletes the user's Spotify data (#323, Terms V.8): every
+  /// local record holding a Spotify id at once, and the user's rows on the
+  /// counter sheet as soon as the sheet answers (the native side retries
+  /// until it does).
+  ///
+  /// The user id is looked up before the tokens go, because the sheet's rows
+  /// are keyed by it and the native side may never have cached it. Neither
+  /// half of the purge failing keeps the tokens: the sign-out always happens.
   @override
   Future<void> disconnect() async {
+    final userId = await ensureUserId();
     await _tokenStore.clear();
+    try {
+      await _platformServiceRepository.purgeSpotifyData(userId: userId);
+    } catch (error) {
+      debugPrint('Could not delete the native Spotify data: $error');
+    }
+    try {
+      await _settingsRepository.forgetSpotifyData();
+    } catch (error) {
+      debugPrint('Could not delete the stored Spotify likes and logs: $error');
+    }
     await _forgetUserId();
   }
 

@@ -1163,6 +1163,11 @@ class SpotifyLikeWorker(
             enqueue(context, data, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
 
+        /** Drops a queued or running job: a Spotify disconnect stops all processing (#323). */
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+        }
+
         private fun enqueue(context: Context, data: Data, policy: ExistingWorkPolicy) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)

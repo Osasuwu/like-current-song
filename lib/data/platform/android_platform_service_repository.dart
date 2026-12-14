@@ -266,6 +266,28 @@ class AndroidPlatformServiceRepository implements PlatformServiceRepository {
   }
 
   @override
+  Future<bool> purgeSpotifyData({String? userId}) async {
+    final pending = await _methodChannel.invokeMethod<bool>(
+      'purgeSpotifyData',
+      <String, dynamic>{'userId': userId},
+    );
+    return pending ?? false;
+  }
+
+  @override
+  Future<bool> spotifySheetPurgePending() async {
+    try {
+      return await _methodChannel
+              .invokeMethod<bool>('isSpotifySheetPurgePending') ??
+          false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  @override
   Future<void> syncYouTubeMusicTokens({
     required String accessToken,
     required String refreshToken,

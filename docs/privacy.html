@@ -189,6 +189,54 @@
       deleting them is deleting rows, or the sheet itself. Nobody else has a copy.</li>
 </ul>
 
+<h3>Disconnecting Spotify deletes your Spotify data within 5 days</h3>
+
+<p>
+  When you press <em>Disconnect</em> for Spotify in the Android app, the app stops
+  calling Spotify and deletes your Spotify data, as Spotify's developer terms require,
+  <strong>within 5 days at most</strong>:
+</p>
+
+<ul>
+  <li><strong>On the phone, at once</strong>: the tokens, your Spotify user id, the
+      like counters, the artist-track set, the record of artists followed and tracks
+      promoted, the undo journal, the cached playlist ids, any queued Spotify likes and
+      the in-app log (its lines name tracks). YouTube Music's own records stay.</li>
+  <li><strong>On the shared counter sheet, as soon as the sheet can be reached</strong>:
+      every row of yours on both tabs (<code>Likes</code> and
+      <code>ArtistTracks</code>) has its identifiers and count cleared. Only the row's
+      timestamp is left, holding no Spotify identifier, so the other devices' rows do
+      not shift. If the sheet cannot be reached (no network, or the counter's Google
+      sign-in has lapsed), <em>Connected services</em> says the deletion is pending and
+      the app retries at least once a day until it succeeds. Sign the counter in again
+      if it stays pending.</li>
+</ul>
+
+<p>
+  Two cases the app cannot handle for you, because it is no longer running or no longer
+  allowed in:
+</p>
+
+<ul>
+  <li><strong>Uninstalling the app</strong> removes everything on the phone, but the app
+      gets no chance to touch the sheet. Your rows stay in the spreadsheet you own:
+      delete those rows (the ones with your Spotify user id in the first column), or the
+      whole spreadsheet, from Google Sheets or Drive. Press <em>Disconnect</em> before
+      uninstalling to have the app do it.</li>
+  <li><strong>Removing the app's access on your Spotify account page</strong>
+      (<a href="https://www.spotify.com/account/apps/">spotify.com/account/apps</a>)
+      stops the app reaching Spotify, but the app does not learn of it until its next
+      like fails. Press <em>Disconnect</em> in the app as well, or uninstall it and
+      delete your rows from the sheet as above.</li>
+</ul>
+
+<p>
+  On desktop, to delete your Spotify data delete <code>~/.like_spotify/</code> (or at
+  least <code>spotify_token.json</code>, <code>followed_artists.json</code>,
+  <code>promoted_tracks.json</code> and <code>like_cooldown.json</code> in it) and
+  delete your rows from the sheet as above.
+</p>
+
 <p>
   Because the project holds no data about you, there is nothing for the maintainer to
   delete on your behalf.
