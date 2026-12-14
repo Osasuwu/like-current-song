@@ -31,7 +31,7 @@ from like_spotify.extensions.tray_hotkey_trigger import (
 
 from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
 
-from .. import _common, _setup
+from .. import _common, _housekeeping, _setup
 from .._stub import CliFeedback
 from . import tray
 from .autostart import _autostart_enabled, _autostart_set, migrate_legacy_entry
@@ -286,6 +286,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run_like_once()
     if args.command == "discard-once":
         return _run_discard_once()
+    if args.command == "disconnect-spotify":
+        from .. import _spotify_data
+
+        return _spotify_data.run_cli()
 
     # Resident tray host — the login-launched path. Log the launch context
     # and funnel any startup crash to the log before pythonw lets it die
@@ -611,6 +615,10 @@ class _SettingsLauncher:
         self._proc = None
         self._lock = threading.Lock()
 
+    def is_open(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
     def open(self) -> bool:
         """Launch the window. False if one is already open."""
         with self._lock:
@@ -699,6 +707,10 @@ def _report_reload_error(e: BaseException, *, restart) -> None:
 
 
 def _run_resident_host() -> int:
+    # A Spotify data deletion left pending on the counter sheet is retried
+    # now and hourly (#323), even on a launch that stops at "not signed in".
+    housekeeping = _housekeeping.Housekeeping()
+    housekeeping.start()
     feedback = None
     while True:
         cfg = _common.load_config()
@@ -755,6 +767,16 @@ def _run_resident_host() -> int:
         loop.call_soon_threadsafe(loop.stop)
         icon.stop()
 
+    def on_spotify_disconnected() -> None:
+        # The wiring still holds the Spotify tokens and cached ids in memory;
+        # a fresh process starts without them (#323). Not while the Settings
+        # window the disconnect came from is still open: the new tray would
+        # offer a second one. Runs on the housekeeping thread, so it may wait.
+        while settings.is_open():
+            time.sleep(1.0)
+        _log("Spotify was disconnected; restarting the tray")
+        restart()
+
     def on_settings_saved() -> None:
         try:
             runtime.reload(_common.load_config())
@@ -783,6 +805,7 @@ def _run_resident_host() -> int:
             pass
 
     settings = _SettingsLauncher(on_settings_saved)
+    housekeeping.on_spotify_disconnected = on_spotify_disconnected
 
     def on_settings(_icon, _item):
         if not settings.open():

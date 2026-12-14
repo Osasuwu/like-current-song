@@ -246,10 +246,34 @@
 </ul>
 
 <p>
-  On desktop, to delete your Spotify data delete <code>~/.like_spotify/</code> (or at
-  least <code>spotify_token.json</code>, <code>followed_artists.json</code>,
-  <code>promoted_tracks.json</code> and <code>like_cooldown.json</code> in it) and
-  delete your rows from the sheet as above.
+  On desktop, press <em>Disconnect and delete data…</em> under Spotify in the Settings
+  window, or run <code>like-current-song disconnect-spotify</code>. It does the same
+  within the same 5 days:
+</p>
+
+<ul>
+  <li><strong>On the computer, at once</strong>, in <code>~/.like_spotify/</code>: the
+      Spotify tokens (<code>spotify_token.json</code>), the like-cooldown record
+      (<code>like_cooldown.json</code>), the Spotify entries of the followed-artist and
+      promoted-track records (<code>followed_artists.json</code>,
+      <code>promoted_tracks.json</code>) and the log (<code>startup.log</code>, emptied).
+      The undo journal and the cached ids live only in the running tray's memory; the
+      tray restarts without them. YouTube Music's records, the Google sign-in and
+      <code>config.json</code> stay.</li>
+  <li><strong>On the counter sheet</strong>: your rows are cleared as described above.
+      If the sheet cannot be reached, the Settings window says the deletion is pending,
+      and the tray retries it when it starts and every hour while it runs (on macOS and
+      Linux, which have no tray, run the command again). Disconnecting again also
+      retries it.</li>
+</ul>
+
+<p>
+  The desktop finds your rows by your Spotify user id, which it asks Spotify for when you
+  disconnect. If it cannot (no network, or access already removed on your Spotify
+  account page), the data on the computer is still deleted, but your sheet rows are
+  not: the command and the window say so. Delete those rows yourself as described above.
+  Deleting <code>~/.like_spotify/</code> by hand, instead of disconnecting, leaves the
+  sheet rows too.
 </p>
 
 <p>

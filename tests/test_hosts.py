@@ -747,6 +747,8 @@ def first_run(monkeypatch):
         return False  # closed without saving: the host gives up cleanly
 
     monkeypatch.setattr(resident, "TrayFeedback", _Feedback)
+    # No background retry thread reading the real config dir (#323).
+    monkeypatch.setattr(resident._housekeeping.Housekeeping, "start", lambda self: None)
     monkeypatch.setattr(resident._common, "load_config", lambda: {})
     monkeypatch.setattr(resident, "_build_wiring", _not_ready)
     monkeypatch.setattr(resident, "_open_settings", _open)

@@ -44,6 +44,15 @@ you sign in from its Settings window.
   tabs) are cleared to their date as soon as the sheet answers; until then
   Connected services shows the deletion as pending, and it is retried at
   least daily. A queued background Spotify like is cancelled.
+- Desktop: the same disconnect, as a *Disconnect and delete data…* button
+  under Spotify in the Settings window and as
+  `like-current-song disconnect-spotify` (#323). It deletes the Spotify
+  tokens, the like-cooldown record, the Spotify entries of the
+  followed-artist and promoted-track records and the log in
+  `~/.like_spotify/`, and clears your rows on both counter-sheet tabs. A
+  sheet that cannot be reached leaves the deletion pending: the window says
+  so, and the tray retries it at start and every hour. A running tray stops
+  using the deleted tokens and restarts without them.
 
 ## [1.6.0] - 2026-12-03
 

@@ -71,6 +71,11 @@ class SpotifyMusicProvider(MusicProvider):
         self._client_id = client_id
         self._token_path = token_path
         self._tokens: dict = _load_tokens(token_path)
+        # #323 — a token file this provider was loaded from, and that is gone
+        # now, was deleted by a disconnect (the CLI or the Settings window,
+        # another process): the copy in memory must not be used, nor
+        # refreshed and written back.
+        self._loaded_from_file = token_path.exists()
         self._lock = threading.Lock()
         self._user_id_cache: str | None = None
 
@@ -223,11 +228,16 @@ class SpotifyMusicProvider(MusicProvider):
             raise AuthError(f"token exchange failed ({r.status_code}): {r.text}")
         self._tokens = _augment_tokens(r.json())
         _save_tokens(self._token_path, self._tokens)
+        self._loaded_from_file = True
 
     # ── Internals ─────────────────────────────────────────────────────
 
     def _access_token(self) -> str:
         with self._lock:
+            if self._loaded_from_file and not self._token_path.exists():
+                self._tokens = {}
+                self._user_id_cache = None
+                raise AuthError("Spotify was disconnected; connect it again in Settings")
             if not self._tokens.get("refresh_token") and not self._tokens.get("access_token"):
                 raise AuthError("not authenticated; run `like-current-song --setup` first")
             if time.time() > self._tokens.get("expires_at", 0) - 60:

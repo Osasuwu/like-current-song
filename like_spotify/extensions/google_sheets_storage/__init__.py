@@ -233,7 +233,52 @@ class GoogleSheetsStorage(Storage):
             self._undo_record_artist_track_sync, user_id, artist_id, track_id
         )
 
+    def forget_user(self, user_id: str, *, before: float) -> int:
+        """Clear *user_id*'s rows on both tabs, as a disconnect requires (#323).
+
+        Every live row of the user stamped at or before *before* (unix
+        seconds), or with a timestamp that does not parse, is cleared up to
+        its timestamp in one `values:batchClear`: the #321 tombstone, so no
+        id or count is left and the row keeps its number for the other
+        devices (#278 S4). A row stamped after *before* is a like made after
+        reconnecting, and stays. A missing ArtistTracks tab has nothing to
+        clear. Blocking; raises when the sheet cannot be read or written, so
+        the caller keeps the deletion pending. Returns the rows cleared.
+        """
+        with self._lock:
+            likes = self._read_likes_rows()
+            artists = self._read_artist_rows()
+            ranges = [
+                f"{self._sheet}!A{n}:{ID_LAST_COLUMN}{n}"
+                for n in _rows_of_user(likes, user_id, HEADER_ROW.index("updated_at"), before)
+            ] + [
+                f"{self._artist_sheet}!A{n}:{ARTIST_ID_LAST_COLUMN}{n}"
+                for n in _rows_of_user(
+                    artists, user_id, ARTIST_HEADER_ROW.index("created_at"), before, width=3
+                )
+            ]
+            self._values_batch_clear(ranges)
+            # No count or id read before the clear may be used after it. An
+            # undo needs nothing here: it re-reads the tab and finds no row.
+            self._invalidate()
+            self._artist_seen = None
+            return len(ranges)
+
     # ── Internals ────────────────────────────────────────────────────────
+
+    def _read_likes_rows(self) -> list[list]:
+        """Read the Likes tab as it is now, header included. Caller holds `_lock`."""
+        r = requests.get(
+            f"{API_BASE}/{self._sid}/values/{self._sheet}",
+            headers=self._headers(),
+            timeout=self._timeout,
+        )
+        if r.status_code >= 500:
+            raise TransientError(f"sheets get 5xx: {r.status_code}")
+        _raise_if_api_disabled(r)
+        if r.status_code >= 400:
+            raise RuntimeError(f"sheets get {r.status_code}: {r.text}")
+        return r.json().get("values", []) or []
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -731,6 +776,21 @@ def _expired_at(row: list, at: int, now: float) -> bool:
     """
     stamped_at = _stamp(row, at)
     return stamped_at is not None and is_expired(stamped_at, now)
+
+
+def _rows_of_user(
+    rows: list[list], user_id: str, at: int, before: float, width: int = 2
+) -> list[int]:
+    """1-based numbers of *user_id*'s live rows stamped at or before *before*
+    (column *at*), or with a timestamp that does not parse (#323)."""
+    found = []
+    for offset, row in enumerate(rows[1:], start=2):
+        if not _holds_ids(row, width=width) or row[0] != user_id:
+            continue
+        stamped_at = _stamp(row, at)
+        if stamped_at is None or stamped_at <= before:
+            found.append(offset)
+    return found
 
 
 def _tombstone(row: list, at: int) -> list:
