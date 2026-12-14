@@ -5,7 +5,9 @@ import 'package:like_spotify_mobile_app/domain/entities/music_provider.dart';
 import 'package:like_spotify_mobile_app/domain/entities/music_routing.dart';
 import 'package:like_spotify_mobile_app/domain/entities/music_service_exceptions.dart';
 import 'package:like_spotify_mobile_app/domain/entities/pending_like.dart';
+import 'package:like_spotify_mobile_app/domain/entities/rule_config.dart';
 import 'package:like_spotify_mobile_app/domain/entities/spotify_auth_state.dart';
+import 'package:like_spotify_mobile_app/domain/entities/spotify_feature.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/mocks.dart';
@@ -381,6 +383,32 @@ void main() {
       expect(await repo.processPendingLikes([spotifyLike]), 0);
       verifyZeroInteractions(ytmusic);
       verifyZeroInteractions(spotify);
+    });
+  });
+
+  group('Spotify grants', () {
+    setUpAll(() => registerFallbackValue(RuleConfig.defaults()));
+
+    test('ask every service, and sign in again where one is missing', () async {
+      // The rules are global (#322): a Spotify sign-in short of a scope
+      // matters even while YouTube Music is the picked service.
+      select(MusicProvider.ytmusic);
+      final followOn =
+          RuleConfig.defaults().copyWith(followArtistEnabled: true);
+      when(() => ytmusic.featuresAwaitingGrant(any()))
+          .thenAnswer((_) async => const <SpotifyFeature>{});
+      when(() => spotify.featuresAwaitingGrant(any()))
+          .thenAnswer((_) async => {SpotifyFeature.followArtist});
+      when(() => spotify.requestGrant(any())).thenAnswer((_) async {});
+
+      expect(
+        await repo.featuresAwaitingGrant(followOn),
+        {SpotifyFeature.followArtist},
+      );
+      await repo.requestGrant(followOn);
+
+      verify(() => spotify.requestGrant(followOn)).called(1);
+      verifyNever(() => ytmusic.requestGrant(any()));
     });
   });
 }
