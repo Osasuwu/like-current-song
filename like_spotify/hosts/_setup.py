@@ -29,6 +29,8 @@ from like_spotify.extensions.google_sheets_storage.errors import (
 from like_spotify.extensions.tray_hotkey_trigger import DEFAULT_HOTKEY, same_hotkey
 
 from . import _common
+from .settings import model as settings_model
+from .settings import services as settings_services
 
 
 def _prompt(label: str, *, default: str = "", required: bool = False) -> str:
@@ -102,6 +104,7 @@ def do_setup(reauth: bool = False) -> int:
         _setup_archive(cfg)
         _setup_undo_hotkey(cfg)
         _setup_autostart()
+        cfg = _setup_spotify_grant(cfg)
     except _SetupAbort as e:
         print(f"Aborted: {e}", file=sys.stderr)
         return 2
@@ -184,8 +187,35 @@ def _setup_spotify(cfg: dict, *, reauth: bool) -> None:
         print("    (use --reauth to force a re-login)")
         return
     print("  Opening browser for Spotify authorization (PKCE)…")
-    provider.authorize()
+    # Only what the config already switches on (#322); a feature switched
+    # on in a later step is granted by `_setup_spotify_grant` at the end.
+    provider.authorize(
+        features=settings_model.spotify_features(settings_model.settings_from_config(cfg))
+    )
     print(f"  ✓ Tokens saved: {_common.SPOTIFY_TOKEN_FILE}")
+
+
+def _setup_spotify_grant(cfg: dict) -> dict:
+    """End of the wizard (#322): when a feature the answers switched on needs
+    a Spotify scope the sign-in lacks, open Spotify's consent page for it.
+
+    Shares the Settings window's Save path: the feature is saved off while
+    the page is open, switched on when Spotify grants it, and left off with
+    the reason printed when it does not. Returns the config to save.
+    """
+    baseline = settings_model.settings_from_config(cfg)
+    if not settings_services.spotify_grant_needed(baseline):
+        return cfg
+    print("\nSpotify permissions")
+
+    def save(s: settings_model.Settings) -> None:
+        _common.save_config(settings_model.apply_settings(cfg, s, baseline))
+
+    final, declined = settings_services.save_with_spotify_grant(
+        baseline, save, announce=lambda message: print(f"  {message}")
+    )
+    print(f"  ✗ {declined}" if declined else "  ✓ Granted.")
+    return settings_model.apply_settings(cfg, final, baseline)
 
 
 STORAGE_CHOICES = ["sheets", "none"]

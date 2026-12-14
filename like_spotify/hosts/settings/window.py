@@ -20,6 +20,8 @@ import webbrowser
 from collections.abc import Callable
 from tkinter import messagebox, ttk
 
+from like_spotify.extensions import spotify as _spotify
+
 from . import model, services
 
 _TITLE = "Like Current Song — Settings"
@@ -546,7 +548,10 @@ class SettingsWindow:
         if self.v_provider.get() == "ytmusic":
             fn = lambda: services.connect_ytmusic(self.v_yt_id.get(), self.v_yt_secret.get())  # noqa: E731
         else:
-            fn = lambda: services.connect_spotify(self.v_spotify_id.get())  # noqa: E731
+            # Ask for what the window shows switched on, no more (#322).
+            shown, _ = self.collect()
+            features = model.spotify_features(shown) if shown is not None else ()
+            fn = lambda: services.connect_spotify(self.v_spotify_id.get(), features)  # noqa: E731
         self._run_connect("account", fn)
 
     def _on_connect_sheets(self) -> None:
@@ -611,6 +616,15 @@ class SettingsWindow:
         self.connect_button.state(["!disabled"])
         self.sheets_button.state(["!disabled"])
         self.create_sheet_button.state(["!disabled"])
+        if kind == "save":
+            if error is not None:
+                messagebox.showerror(
+                    _TITLE, f"Couldn't save {self.doc.path}:\n\n{error}", parent=self.root
+                )
+                return
+            (_saved, declined), backups = result
+            self._finish_save(next((b for b in backups if b is not None), None), declined)
+            return
         if error is not None and kind == "create_sheet":
             self.v_status.set(services.describe_create_failure(error))
         elif error is not None:
@@ -683,12 +697,33 @@ class SettingsWindow:
             if not messagebox.askokcancel(_TITLE, f"Heads up:\n\n• {text}\n\nSave anyway?", parent=self.root):
                 return
 
+        missing = services.spotify_grant_needed(s)
+        if missing:
+            # #322: a feature switched on needs a Spotify scope this sign-in
+            # lacks. Saved off while Spotify's consent page is open, on once
+            # it is granted; the browser round-trip runs off the UI thread.
+            backups: list = []
+
+            def save(settings: model.Settings) -> None:
+                backups.append(self.doc.save(settings))
+
+            self._run_connect(
+                "save",
+                lambda: (services.save_with_spotify_grant(s, save), backups),
+                status=_spotify.grant_waiting_message(missing),
+            )
+            return
+
         try:
             backup = self.doc.save(s)
         except OSError as e:
             messagebox.showerror(_TITLE, f"Couldn't save {self.doc.path}:\n\n{e}", parent=self.root)
             return
+        self._finish_save(backup)
 
+    def _finish_save(self, backup, declined: str | None = None) -> None:
+        """After a successful save: autostart, then the notes, then close.
+        `declined` says why a feature stayed off (#322)."""
         autostart_error = None
         if self._autostart_initial is not None and self.v_autostart.get() != self._autostart_initial:
             try:
@@ -696,7 +731,7 @@ class SettingsWindow:
             except Exception as e:
                 autostart_error = e
 
-        notes = []
+        notes = [declined] if declined else []
         if backup is not None:
             notes.append(f"Your unreadable old settings were kept at {backup}.")
         if autostart_error is not None:
