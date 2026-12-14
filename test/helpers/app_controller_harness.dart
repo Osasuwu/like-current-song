@@ -83,6 +83,12 @@ class AppControllerHarness {
   MusicProvider _selected;
   MusicRoutingMode _routingMode = MusicRoutingMode.defaultMode;
 
+  /// The end-user terms version the user accepted (#324); an in-memory
+  /// stand-in for SharedPreferences, like [selected]. The current version by
+  /// default, so a test about anything else finds Spotify's Connect armed.
+  /// Set it to null (never accepted) or an older version before [build].
+  String? acceptedTermsVersion = AppConstants.termsVersion;
+
   /// What `readMusicSessions` answers; a test that cares sets it before acting.
   MusicSessionSnapshot sessions = const MusicSessionSnapshot();
 
@@ -154,6 +160,12 @@ class AppControllerHarness {
     when(() => settings.appendLog(any())).thenAnswer((_) async {});
     when(() => settings.saveTriggerConfig(any())).thenAnswer((_) async {});
     when(() => settings.saveRuleConfig(any())).thenAnswer((_) async {});
+    when(() => settings.loadAcceptedTermsVersion())
+        .thenAnswer((_) async => acceptedTermsVersion);
+    when(() => settings.saveAcceptedTermsVersion(any()))
+        .thenAnswer((invocation) async {
+      acceptedTermsVersion = invocation.positionalArguments.single as String;
+    });
 
     when(() => platform.isServiceEnabled())
         .thenAnswer((_) async => serviceEnabled);
