@@ -116,6 +116,26 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					result.success(true)
 				}
 
+				// A Spotify disconnect (#323, Terms V.8): every local record with a
+				// Spotify id goes now, the user's counter-sheet rows as soon as the
+				// sheet answers. Answers whether that sheet deletion is pending.
+				"purgeSpotifyData" -> {
+					SpotifyLikeWorker.cancel(applicationContext)
+					val pending = SpotifyDataPurge.forgetLocal(
+						prefs(),
+						call.argument<String>("userId"),
+						System.currentTimeMillis(),
+					)
+					SpotifyDataPurge.schedule(applicationContext)
+					result.success(pending)
+				}
+
+				"isSpotifySheetPurgePending" -> {
+					// Queued again here in case a force-stop dropped the run.
+					SpotifyDataPurge.schedule(applicationContext)
+					result.success(SpotifyDataPurge.pending(prefs()).isNotEmpty())
+				}
+
 				"syncYouTubeMusicTokens" -> {
 					// Epoch ms exceeds Int range, so the channel delivers a Long;
 					// read it as Number to accept either.

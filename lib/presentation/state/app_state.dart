@@ -39,6 +39,10 @@ class AppState {
   /// screen's Undo button (#268).
   final UndoWindow? undoWindow;
 
+  /// Whether a Spotify disconnect's deletion of the user's counter-sheet
+  /// rows is still waiting for the sheet to answer (#323).
+  final bool spotifySheetDeletionPending;
+
   /// Whether a headset press can actually reach the trigger. Notification
   /// access is not an extra: the media button belongs to the player, so
   /// watching its playback state is the only way in. Without the grant the
@@ -81,6 +85,7 @@ class AppState {
     this.liking = false,
     this.pendingLikesCount = 0,
     this.undoWindow,
+    this.spotifySheetDeletionPending = false,
   });
 
   factory AppState.initial(TriggerConfig config) {
@@ -121,6 +126,7 @@ class AppState {
     int? pendingLikesCount,
     UndoWindow? undoWindow,
     bool clearUndoWindow = false,
+    bool? spotifySheetDeletionPending,
   }) {
     return AppState(
       serviceEnabled: serviceEnabled ?? this.serviceEnabled,
@@ -142,6 +148,8 @@ class AppState {
       liking: liking ?? this.liking,
       pendingLikesCount: pendingLikesCount ?? this.pendingLikesCount,
       undoWindow: clearUndoWindow ? null : (undoWindow ?? this.undoWindow),
+      spotifySheetDeletionPending:
+          spotifySheetDeletionPending ?? this.spotifySheetDeletionPending,
     );
   }
 }

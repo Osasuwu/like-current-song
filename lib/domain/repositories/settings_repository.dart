@@ -34,4 +34,9 @@ abstract class SettingsRepository {
   /// count goes (#253).
   Future<Set<String>> loadPromotedTracks();
   Future<void> markTrackPromoted(String trackId);
+
+  /// Deletes what this store holds of Spotify (#323, Terms V.8): the queued
+  /// Spotify likes, the promoted-track set, and the log, whose lines carry
+  /// track ids and names. YouTube Music's queued likes stay.
+  Future<void> forgetSpotifyData();
 }
