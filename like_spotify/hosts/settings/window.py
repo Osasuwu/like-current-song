@@ -766,9 +766,15 @@ class SettingsWindow:
             def save(settings: model.Settings) -> None:
                 backups.append(self.doc.save(settings))
 
+            # The re-authorization is a Spotify sign-in, so the terms box
+            # holds it as it holds Connect (#324).
+            accept_terms = self.v_terms.get()
             self._run_connect(
                 "save",
-                lambda: (services.save_with_spotify_grant(s, save), backups),
+                lambda: (
+                    services.save_with_spotify_grant(s, save, accept_terms=accept_terms),
+                    backups,
+                ),
                 status=_spotify.grant_waiting_message(missing),
             )
             return

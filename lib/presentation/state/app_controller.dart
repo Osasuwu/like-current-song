@@ -483,6 +483,20 @@ class AppController extends StateNotifier<AppState> {
     // A feature switched on that the sign-in was not granted the scope for
     // (#322): it stays off, everywhere, until Spotify says yes.
     await _applyRuleConfig(SpotifyFeature.switchOff(normalized, waiting));
+    // The re-authorization is a Spotify sign-in, so it waits for the
+    // end-user terms like Connect does (#324). Terms already accepted are
+    // not asked again.
+    if (!state.termsAccepted) {
+      _rulesAwaitingGrant = null;
+      final message = _grantNeedsTermsMessage(waiting);
+      state = state.copyWith(lastError: message);
+      await addLog(
+        actionType: 'spotify_grant',
+        result: LogResult.failure,
+        message: message,
+      );
+      return;
+    }
     _rulesAwaitingGrant = normalized;
     _grantWaitsFor = waiting;
     state = state.copyWith(lastError: _awaitingGrantMessage(waiting));
@@ -561,6 +575,11 @@ class AppController extends StateNotifier<AppState> {
       'permission it needs (${_scopeNames(features)})'
       '${error == null ? '' : ' — $error'}. '
       'Switch it on again to retry.';
+
+  static String _grantNeedsTermsMessage(Set<SpotifyFeature> features) =>
+      '${_featureNames(features)} stays off: switching it on needs a new '
+      'Spotify sign-in, and the Terms of Service have to be accepted first. '
+      'Accept them in Connected services, then switch it on again.';
 
   Future<void> requestBatteryOptimizationExemption() async {
     await _platformServiceRepository.openIgnoreBatteryOptimizationSettings();

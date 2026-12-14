@@ -180,11 +180,32 @@ def spotify_grant_needed(s: model.Settings) -> tuple[str, ...]:
     return provider.missing_features(model.spotify_features(s))
 
 
+def grant_needs_terms_message(features, what_to_do: str) -> str:
+    """Why `features` stayed off when their re-authorization waited for the
+    end-user terms (#324): it is a Spotify sign-in like any other.
+    `what_to_do` is the window's or the wizard's own next step."""
+    names = " and ".join(
+        _spotify.FEATURE_LABELS[f] for f in _spotify.FEATURE_SCOPES if f in set(features)
+    )
+    one = len(set(features)) == 1
+    verb, it = ("stays", "it") if one else ("stay", "them")
+    return (
+        f"{names} {verb} off: switching {it} on needs a new Spotify sign-in, and "
+        f"the Terms of Service have to be accepted first. {what_to_do}"
+    )
+
+
+WINDOW_TERMS_STEP = (
+    "Tick “I have read and accept the Terms of Service” under Spotify, then save again."
+)
+
+
 def save_with_spotify_grant(
     s: model.Settings,
     save: Callable[[model.Settings], object],
     *,
     announce: Callable[[str], object] | None = None,
+    accept_terms: bool = False,
 ) -> tuple[model.Settings, str | None]:
     """Save `s`, re-authorizing Spotify first when a feature it switches on
     needs a scope the sign-in lacks.
@@ -195,6 +216,12 @@ def save_with_spotify_grant(
     with a token that cannot. When Spotify grants them `s` is saved as is;
     otherwise they stay off. Returns what was saved last and, when a feature
     stayed off, the message that says why.
+
+    The re-authorization is a Spotify sign-in, so it waits for the end-user
+    terms (#324) like `connect_spotify`: `accept_terms` is the window's box
+    (or the wizard's yes). With neither that nor a stored acceptance of the
+    current version, no browser opens and the features stay off; terms
+    already accepted are not asked again.
     """
     missing = spotify_grant_needed(s)
     if not missing:
@@ -202,10 +229,14 @@ def save_with_spotify_grant(
         return s, None
     held = model.switch_off(s, missing)
     save(held)
+    if not accept_terms and not terms_accepted_on_disk():
+        return held, grant_needs_terms_message(missing, WINDOW_TERMS_STEP)
     if announce is not None:
         announce(_spotify.grant_waiting_message(missing))
     try:
-        connect_spotify(s.spotify_client_id, model.spotify_features(s))
+        connect_spotify(
+            s.spotify_client_id, model.spotify_features(s), accept_terms=accept_terms
+        )
     except Exception as e:  # declined, timed out, port taken: all leave it off
         return held, _spotify.grant_declined_message(missing, str(e))
     still = spotify_grant_needed(s)
