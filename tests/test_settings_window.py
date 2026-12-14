@@ -124,7 +124,8 @@ def test_keyboard_check_covers_the_undo_hotkey(monkeypatch) -> None:
 
 def test_save_re_authorizes_spotify_for_a_feature_switched_on(root, tmp_path, monkeypatch) -> None:
     """#322: Save with follow-artist switched on and a like-only Spotify
-    sign-in opens the consent page for it, then saves it on once granted."""
+    sign-in opens the consent page for it, then saves it on once granted.
+    #324: with the terms box ticked, which records the acceptance."""
     import json
     import time
     import types
@@ -172,6 +173,10 @@ def test_save_re_authorizes_spotify_for_a_feature_switched_on(root, tmp_path, mo
 
     w = window.SettingsWindow(root, model.ConfigDocument(), from_tray=True)
     w.v_follow_on.set(True)
+    # The grant is a Spotify sign-in, so the terms box holds it (#324); this
+    # sign-in is from before the terms, so the box starts unticked.
+    assert w.v_terms.get() is False
+    w.v_terms.set(True)
     w._on_save()
     for _ in range(200):  # the grant runs on a worker thread, polled by `after`
         if closed:
@@ -181,7 +186,9 @@ def test_save_re_authorizes_spotify_for_a_feature_switched_on(root, tmp_path, mo
 
     assert asked == [frozenset({"follow_artist"})]
     assert closed == [True] and dialogs == []
-    assert _common.load_config()["actions"]["follow_artist"]["enabled"] is True
+    saved = _common.load_config()
+    assert saved["actions"]["follow_artist"]["enabled"] is True
+    assert saved["terms"]["accepted_version"] == _common.TERMS_VERSION
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="the tray registers via RegisterHotKey on Windows")
