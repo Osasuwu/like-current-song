@@ -164,7 +164,7 @@ void main() {
   });
 
   group('addTrackToNamedPlaylist', () {
-    const trackUri = 'spotify:track:4cOdK2wGLETKBW3PvgPWqT';
+    const trackUri = 'spotify:track:SyntheticTrackId000001';
 
     setUp(() {
       when(() => mockClient.getCurrentUserId(token))
@@ -282,7 +282,7 @@ void main() {
   });
 
   group('removeTrack', () {
-    const trackUri = 'spotify:track:4cOdK2wGLETKBW3PvgPWqT';
+    const trackUri = 'spotify:track:SyntheticTrackId000001';
 
     test('drops the cached id when the playlist is already gone', () async {
       when(() => mockClient.getUserPlaylists(token, offset: 0)).thenAnswer(
