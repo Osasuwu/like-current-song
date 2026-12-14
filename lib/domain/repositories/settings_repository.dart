@@ -34,4 +34,11 @@ abstract class SettingsRepository {
   /// count goes (#253).
   Future<Set<String>> loadPromotedTracks();
   Future<void> markTrackPromoted(String trackId);
+
+  /// The version of the end-user terms (`docs/terms.html`) the user accepted
+  /// before signing in to Spotify, or null when none was (#324).
+  Future<String?> loadAcceptedTermsVersion();
+
+  /// Records that [version] of the terms was accepted, and when.
+  Future<void> saveAcceptedTermsVersion(String version);
 }

@@ -39,6 +39,10 @@ class AppState {
   /// screen's Undo button (#268).
   final UndoWindow? undoWindow;
 
+  /// Whether the current version of the end-user terms was accepted (#324).
+  /// Spotify's sign-in does not start until it has been.
+  final bool termsAccepted;
+
   /// Whether a headset press can actually reach the trigger. Notification
   /// access is not an extra: the media button belongs to the player, so
   /// watching its playback state is the only way in. Without the grant the
@@ -81,6 +85,7 @@ class AppState {
     this.liking = false,
     this.pendingLikesCount = 0,
     this.undoWindow,
+    this.termsAccepted = false,
   });
 
   factory AppState.initial(TriggerConfig config) {
@@ -121,6 +126,7 @@ class AppState {
     int? pendingLikesCount,
     UndoWindow? undoWindow,
     bool clearUndoWindow = false,
+    bool? termsAccepted,
   }) {
     return AppState(
       serviceEnabled: serviceEnabled ?? this.serviceEnabled,
@@ -142,6 +148,7 @@ class AppState {
       liking: liking ?? this.liking,
       pendingLikesCount: pendingLikesCount ?? this.pendingLikesCount,
       undoWindow: clearUndoWindow ? null : (undoWindow ?? this.undoWindow),
+      termsAccepted: termsAccepted ?? this.termsAccepted,
     );
   }
 }

@@ -32,6 +32,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   // `promoted_tracks` the background path keeps; the playlist check before
   // each add is what keeps the two from adding a track twice (#253).
   static const _keyPromotedTracks = 'promoted_tracks';
+  // End-user terms acceptance (#324). The time is kept only as a record of
+  // when; the version alone decides whether the app asks again.
+  static const _keyAcceptedTermsVersion = 'accepted_terms_version';
+  static const _keyAcceptedTermsAt = 'accepted_terms_at';
 
   @override
   Future<TriggerConfig> loadTriggerConfig() async {
@@ -231,5 +235,21 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     if (!promoted.add(trackId)) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyPromotedTracks, promoted.toList());
+  }
+
+  @override
+  Future<String?> loadAcceptedTermsVersion() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(_keyAcceptedTermsVersion);
+  }
+
+  @override
+  Future<void> saveAcceptedTermsVersion(String version) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyAcceptedTermsVersion, version);
+    await prefs.setString(
+      _keyAcceptedTermsAt,
+      DateTime.now().toUtc().toIso8601String(),
+    );
   }
 }

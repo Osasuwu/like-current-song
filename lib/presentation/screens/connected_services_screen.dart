@@ -119,13 +119,15 @@ class ConnectedServicesScreen extends ConsumerWidget {
           if (!isYouTubeMusic) ...<Widget>[
             const SizedBox(height: 20),
             const _SpotifyCredentials(),
+            const SizedBox(height: 20),
+            const _TermsAcceptance(),
           ],
           const SizedBox(height: 20),
           Row(
             children: <Widget>[
               if (!isYouTubeMusic) ...<Widget>[
                 FilledButton(
-                  onPressed: hasSpotifyClientId
+                  onPressed: hasSpotifyClientId && state.termsAccepted
                       ? controller.connectMusicService
                       : null,
                   child: Text('Connect $name'),
@@ -141,6 +143,10 @@ class ConnectedServicesScreen extends ConsumerWidget {
           if (!isYouTubeMusic && !hasSpotifyClientId) ...<Widget>[
             const SizedBox(height: 4),
             const Text('Connect turns on once the client ID is saved.'),
+          ],
+          if (!isYouTubeMusic && !state.termsAccepted) ...<Widget>[
+            const SizedBox(height: 4),
+            const Text('Connect turns on once you accept the terms.'),
           ],
           // The other service's credentials are otherwise unreachable while
           // Automatic is on: picking a service is what this screen follows,
@@ -448,6 +454,54 @@ Future<void> _openExternalUrl(BuildContext context, String url) async {
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text('Could not open a browser. Go to $url manually.')),
   );
+}
+
+/// The end-user terms, accepted before the first Spotify sign-in (#324,
+/// Spotify Developer Terms V.11). Accepting stores the version, so the box
+/// comes back only when `docs/terms.html` gets a new one.
+class _TermsAcceptance extends ConsumerWidget {
+  const _TermsAcceptance();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final accepted =
+        ref.watch(appControllerProvider.select((s) => s.termsAccepted));
+    final controller = ref.read(appControllerProvider.notifier);
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Text('Terms of Service', style: theme.textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          accepted
+              ? 'Accepted (version ${AppConstants.termsVersion}).'
+              : 'Before you sign in to Spotify, read and accept the terms. '
+                  'They include terms Spotify requires every app on its '
+                  'platform to pass on to its users.',
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _openExternalUrl(context, AppConstants.termsUrl),
+            icon: const Icon(Icons.open_in_new, size: 16),
+            label: const Text('Read the terms'),
+          ),
+        ),
+        if (!accepted)
+          CheckboxListTile(
+            value: false,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('I have read and accept the Terms of Service'),
+            onChanged: (value) {
+              if (value == true) controller.acceptTerms();
+            },
+          ),
+      ],
+    );
+  }
 }
 
 /// The Spotify app's client ID, plus the redirect URI that has to be pasted
