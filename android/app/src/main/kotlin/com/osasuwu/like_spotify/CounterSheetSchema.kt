@@ -61,8 +61,9 @@ object CounterSheetSchema {
      * Days a row survives without a new like (#321). Past it the row is
      * expired: the first half to read the tab clears every cell left of its
      * timestamp, leaving a tombstone with no id in it. Readers skip a row
-     * whose user or id cell is empty. The desktop applies this rule from
-     * this version on; the Android halves follow in their own change.
+     * whose user or id cell is empty. All three halves apply it: the
+     * desktop (#321), [LikeCounter] and the Dart repository (#327), each
+     * through its own copy of [CounterRetention].
      */
     const val RETENTION_DAYS = 180
 }
