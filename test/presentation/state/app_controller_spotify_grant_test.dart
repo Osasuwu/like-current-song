@@ -21,7 +21,10 @@ void main() {
   final followOn = RuleConfig.defaults().copyWith(followArtistEnabled: true);
   final callback = Uri.parse('likespotify://auth-callback?code=abc&state=1');
 
-  setUpAll(registerAppControllerFallbacks);
+  setUpAll(() {
+    registerAppControllerFallbacks();
+    registerFallbackValue(Uri());
+  });
   setUp(silenceConnectivityChannel);
   tearDown(() async {
     controller.dispose();
