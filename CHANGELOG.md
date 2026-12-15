@@ -87,6 +87,13 @@ you sign in from its Settings window.
   start catches up). This closes the window #323 left on the in-app path.
   `docs/reference/disconnect-audit.md` lists every path that writes Spotify
   data and how each handles a disconnect.
+- Desktop: the same holds after a quick reconnect. A disconnect and a new
+  sign-in within the tray's half-minute check are noticed, so work from the
+  old session drops its tokens instead of writing over the new ones, and the
+  tray cleans up and restarts. Work still running after the tray's 60 s
+  wait is cleaned up again when the tray exits, and on Windows a token file
+  the tray holds open for a moment no longer has to be deleted by hand
+  (#340).
 - **Android: Spotify is asked only for the permissions the switched-on features
   use (#322).** A fresh sign-in with every extra action off asks for what
   liking needs (`user-read-playback-state`, `user-library-modify`,

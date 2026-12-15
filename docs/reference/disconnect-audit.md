@@ -77,13 +77,14 @@ Already handled by #323:
   work, then `settle_after_disconnect` deletes what that work wrote.
 - A one-shot like settles in the same way.
 
-Not closed in this change (follow-up, see the PR):
+Closed in this change (#340):
 
-| Gap | Window |
+| Gap | Guard |
 |---|---|
-| A disconnect and reconnect within the tray's 30 s tick | The tray never notices. Old work keeps its in-memory tokens and can refresh them over the new sign-in's file. The sheet is not re-owed |
-| Work still running after the 60 s wait | Writes made after the settle are not deleted |
-| Windows: token file open during a refresh | The disconnect's delete fails with `PermissionError`. It is reported as a file to delete by hand, not retried |
+| A disconnect and reconnect within the tray's 30 s tick | Every disconnect bumps a bare counter next to the token file (`disconnects`, `count_disconnect`). The provider, the tray and a one-shot like remember the count they began with; a moved count is a disconnect even when a reconnect has put a token file back, so old work drops its tokens and the tray settles and restarts |
+| Work still running after the 60 s wait | The tray settles again at exit, once the threads its blocking legs run in have been joined, so after that work's last write (`settle_after_running_work`) |
+| Windows: token file open during a refresh | The disconnect retries a delete that another process holds for a moment a few times before it reports a file to delete by hand |
+| A token refresh on the wire across a disconnect and reconnect | The refresh re-checks the count under the provider's lock before it writes; a moved count drops the session instead of writing over the new sign-in's file |
 
 ## Residual windows (accepted)
 
