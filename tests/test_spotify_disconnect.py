@@ -431,3 +431,246 @@ def test_a_provider_whose_token_file_was_deleted_stops_calling_spotify(tmp_path,
 
     assert calls == []  # no refresh, so no request at all
     assert not token_path.exists()  # and the deleted tokens are not written back
+
+
+def test_a_refresh_under_way_when_the_tokens_are_deleted_does_not_write_them_back(
+    tmp_path, monkeypatch
+) -> None:
+    token_path = tmp_path / "spotify_token.json"
+    _write(token_path, {"access_token": "at", "refresh_token": "rt", "expires_at": 0})
+    provider = SpotifyMusicProvider(client_id="cid", token_path=token_path)
+
+    def post(url, **kw):
+        token_path.unlink()  # the disconnect lands while the refresh is on the wire
+        return FakeResponse(200, json_body={"access_token": "new-at", "expires_in": 3600})
+
+    monkeypatch.setattr("like_spotify.extensions.spotify.requests.post", post)
+    monkeypatch.setattr(
+        "like_spotify.extensions.spotify.requests.get",
+        lambda url, **kw: FakeResponse(200, json_body={"id": "user-a"}),
+    )
+
+    with pytest.raises(AuthError, match="disconnected"):
+        asyncio.run(provider.user_id())
+
+    assert not token_path.exists()
+
+
+def test_the_provider_still_knows_whose_data_it_served_after_the_disconnect(
+    tmp_path, monkeypatch
+) -> None:
+    token_path = tmp_path / "spotify_token.json"
+    _write(token_path, {"access_token": "at", "refresh_token": "rt", "expires_at": time.time() + 3600})
+    provider = SpotifyMusicProvider(client_id="cid", token_path=token_path)
+    monkeypatch.setattr(
+        "like_spotify.extensions.spotify.requests.get",
+        lambda url, **kw: FakeResponse(200, json_body={"id": "user-a"}),
+    )
+    assert asyncio.run(provider.user_id()) == "user-a"
+
+    token_path.unlink()
+    with pytest.raises(AuthError):
+        provider._access_token()
+
+    # Only in memory: what a like still running wrote is owed again by it.
+    assert provider.served_user_id == "user-a"
+
+
+# ── A pending deletion belongs to its sheet ────────────────────────────
+
+
+def test_a_pending_deletion_goes_to_the_sheet_it_was_owed_on_not_the_one_set_up_now(
+    home, monkeypatch
+) -> None:
+    _write(home / "config.json", {"sheets": {"spreadsheet_id": "sheet-2"}})
+    entry = {"user_id": "user-a", "spreadsheet_id": "sheet-1", "disconnected_at": 1.0}
+    _write(home / _spotify_data.PENDING_FILE_NAME, [entry])
+    asked: list[str] = []
+
+    class _Sheet:
+        def forget_user(self, user_id: str, *, before: float) -> int:
+            return 1
+
+    monkeypatch.setattr(_spotify_data, "_storage_for", lambda sid: asked.append(sid) or _Sheet())
+
+    assert _spotify_data.retry_pending() is True
+    assert asked == ["sheet-1"]
+
+
+def test_a_sheet_that_is_gone_took_the_rows_with_it_so_nothing_stays_pending(
+    home, monkeypatch
+) -> None:
+    entry = {"user_id": "user-a", "spreadsheet_id": "sheet-1", "disconnected_at": 1.0}
+    _write(home / _spotify_data.PENDING_FILE_NAME, [entry])
+    monkeypatch.setattr(_spotify_data, "_storage_for", lambda sid: _storage())
+    monkeypatch.setattr(
+        "like_spotify.extensions.google_sheets_storage.requests.get",
+        lambda url, **kw: FakeResponse(404, text="Requested entity was not found."),
+    )
+
+    assert _spotify_data.retry_pending() is True
+    assert _spotify_data.pending_deletions() == []
+
+
+def test_storage_says_which_sheet_it_writes_to() -> None:
+    assert _storage().spreadsheet_id == "sheet-1"
+
+
+# ── Work that was running at the disconnect ────────────────────────────
+
+
+def _in_flight_writes(home, sim) -> None:
+    """What a like still running at the disconnect writes after it."""
+    _write(home / "like_cooldown.json", {"trk-9": 2.0})
+    _write(home / "followed_artists.json", ["spotify:art-9", "ytmusic:chan-1"])
+    (home / "startup.log").write_text("warning: track trk-9 on two rows\n", encoding="utf-8")
+    sim.sheets["Likes"].append(["user-a", "trk-9", "1", "FALSE", AFTER])
+
+
+def test_what_a_like_in_flight_wrote_after_the_disconnect_goes_once_it_has_finished(
+    home, sim, monkeypatch
+) -> None:
+    _seed_home(home, monkeypatch)
+    _spotify_data.disconnect_spotify(clock=lambda: _at(DISCONNECT))
+    _in_flight_writes(home, sim)
+
+    _spotify_data.settle_after_disconnect(
+        user_id="user-a", spreadsheet_id="sheet-1", clock=lambda: _at(AFTER) + 60
+    )
+
+    assert not (home / "like_cooldown.json").exists()
+    assert json.loads((home / "followed_artists.json").read_text()) == ["ytmusic:chan-1"]
+    assert (home / "startup.log").read_text() == ""
+    # Stamped after the disconnect, so the first deletion left it.
+    assert sim.sheets["Likes"][-1] == ["", "", "", "", AFTER]
+    assert _spotify_data.pending_deletions() == []
+
+
+def test_a_reconnect_before_the_work_finished_keeps_the_new_session_on_this_computer(
+    home, sim, monkeypatch
+) -> None:
+    _seed_home(home, monkeypatch)
+    _spotify_data.disconnect_spotify(clock=lambda: _at(DISCONNECT))
+    _in_flight_writes(home, sim)
+    _write(home / "spotify_token.json", {"access_token": "at-2", "refresh_token": "rt-2"})
+
+    _spotify_data.settle_after_disconnect(
+        user_id="user-a", spreadsheet_id="sheet-1", clock=lambda: _at(AFTER) + 60
+    )
+
+    assert json.loads((home / "spotify_token.json").read_text())["access_token"] == "at-2"
+    assert json.loads((home / "followed_artists.json").read_text()) == ["spotify:art-9", "ytmusic:chan-1"]
+    # The rows the old work wrote are still owed: they are stamped before now.
+    assert sim.sheets["Likes"][-1] == ["", "", "", "", AFTER]
+
+
+def test_settling_with_an_unreachable_sheet_leaves_the_rows_pending(home, sim, monkeypatch) -> None:
+    _seed_home(home, monkeypatch)
+    _spotify_data.disconnect_spotify(clock=lambda: _at(DISCONNECT))
+    monkeypatch.setattr(
+        "like_spotify.extensions.google_sheets_storage.requests.get",
+        lambda url, **kw: FakeResponse(503, text="down"),
+    )
+
+    _spotify_data.settle_after_disconnect(
+        user_id="user-a", spreadsheet_id="sheet-1", clock=lambda: _at(AFTER) + 60
+    )
+
+    assert _spotify_data.pending_deletions() == [
+        {"user_id": "user-a", "spreadsheet_id": "sheet-1", "disconnected_at": _at(AFTER) + 60}
+    ]
+
+
+def test_settling_without_a_user_id_or_a_sheet_owes_nothing_on_the_sheet(home, sim, monkeypatch) -> None:
+    _seed_home(home, monkeypatch)
+    _spotify_data.disconnect_spotify(clock=lambda: _at(DISCONNECT))
+
+    _spotify_data.settle_after_disconnect(user_id=None, spreadsheet_id="sheet-1")
+    _spotify_data.settle_after_disconnect(user_id="user-a", spreadsheet_id=None)
+
+    assert _spotify_data.pending_deletions() == []
+
+
+class _InFlightLike:
+    """A one-shot like during which Spotify is disconnected, and which then
+    still writes its cooldown stamp and its sheet row."""
+
+    def __init__(self, home, sim) -> None:
+        self._home = home
+        self._sim = sim
+
+    async def run_once(self) -> None:
+        (self._home / "spotify_token.json").unlink()
+        _in_flight_writes(self._home, self._sim)
+
+
+class _ServedSpotify:
+    served_user_id = "user-a"
+
+
+def test_a_one_shot_like_that_outlives_a_disconnect_deletes_what_it_wrote(
+    home, sim, monkeypatch
+) -> None:
+    _seed_home(home, monkeypatch)
+
+    _common.run_one_shot(
+        _InFlightLike(home, sim), _stub.CliFeedback(), provider=_ServedSpotify(), storage=_storage()
+    )
+
+    assert not (home / "like_cooldown.json").exists()
+    assert sim.sheets["Likes"][-1] == ["", "", "", "", AFTER]
+
+
+def test_a_one_shot_like_with_spotify_still_connected_keeps_what_it_wrote(
+    home, sim, monkeypatch
+) -> None:
+    _seed_home(home, monkeypatch)
+
+    class _Like:
+        async def run_once(self) -> None:
+            _write(home / "like_cooldown.json", {"trk-9": 2.0})
+
+    _common.run_one_shot(_Like(), _stub.CliFeedback(), provider=_ServedSpotify(), storage=_storage())
+
+    assert json.loads((home / "like_cooldown.json").read_text()) == {"trk-9": 2.0}
+
+
+def _running_loop() -> asyncio.AbstractEventLoop:
+    import threading
+
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    return loop
+
+
+def test_the_tray_waits_for_a_like_in_flight_before_settling() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    loop = _running_loop()
+    done: list[int] = []
+
+    async def like() -> None:
+        await asyncio.sleep(0.2)
+        done.append(1)
+
+    asyncio.run_coroutine_threadsafe(like(), loop)
+    try:
+        assert _housekeeping.wait_for_running_work(loop, timeout=5.0) is True
+        assert done == [1]
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+
+
+def test_the_tray_stops_waiting_for_work_that_does_not_end() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    loop = _running_loop()
+
+    async def listener() -> None:
+        await asyncio.sleep(3600)
+
+    asyncio.run_coroutine_threadsafe(listener(), loop)
+    try:
+        assert _housekeeping.wait_for_running_work(loop, timeout=0.2) is False
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
