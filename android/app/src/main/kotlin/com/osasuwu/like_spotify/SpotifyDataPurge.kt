@@ -19,6 +19,7 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,8 +44,14 @@ import java.util.concurrent.TimeUnit
  * A like job already running at the disconnect cannot be stopped by
  * WorkManager, and keeps writing. Each disconnect is counted
  * ([KEY_DISCONNECTS]); the job reads its prefs through [guarded], which
- * drops every write it makes once the count has moved, and owes its sheet
- * rows again ([owe]) if it touched the sheet.
+ * drops every write it makes once the count has moved.
+ *
+ * A sheet write, from such a job or from Dart, cannot be called back once
+ * sent, and can land after the deletion read the sheet (#340). So it is
+ * noted on disk before it goes out ([beginSheetWrite]) and the note is taken
+ * off when it ends ([endSheetWrite]); a disconnect in between owes the
+ * user's rows again. A note left by a process that died mid-write is owed at
+ * the next start ([recoverSheetWrites]), which [schedule] runs first.
  */
 object SpotifyDataPurge {
 
@@ -53,6 +60,19 @@ object SpotifyDataPurge {
 
     /** How many Spotify disconnects this device has seen; holds no Spotify data. */
     const val KEY_DISCONNECTS = "spotify_disconnect_count"
+
+    /** The counter-sheet writes on the wire now, as JSON (#340). */
+    const val KEY_SHEET_WRITES = "spotify_sheet_writes"
+
+    /**
+     * The longest a sheet write can run: WorkManager stops a job after ten
+     * minutes, and a Dart write times out well before that. A write noted
+     * by a dead process ended by then.
+     */
+    const val SHEET_WRITE_MAX_MS = 600_000L
+
+    /** This process, as named in the notes it writes; another name is a dead process. */
+    val PROCESS: String = UUID.randomUUID().toString()
 
     /** How YouTube Music's ids are told apart in the shared local stores. */
     const val YTMUSIC_PREFIX = "ytmusic:"
@@ -149,11 +169,15 @@ object SpotifyDataPurge {
     /** How many disconnects [forgetLocal] has made on this device. */
     fun disconnects(prefs: SharedPreferences): Long = prefs.getLong(KEY_DISCONNECTS, 0L)
 
+    /** Whether work that began when [seenDisconnects] disconnects had been made began before the latest. */
+    fun isStale(prefs: SharedPreferences, seenDisconnects: Long?): Boolean =
+        seenDisconnects != null && seenDisconnects != disconnects(prefs)
+
     /**
      * Queues the deletion of [userId]'s rows on [spreadsheetId] stamped at or
-     * before [nowMillis]: what a like job owes when a disconnect came while it
-     * was writing to the sheet, since those rows can be stamped after the
-     * disconnect or land after the first deletion read the sheet.
+     * before [nowMillis]: what is owed when a disconnect came while a write
+     * was on the sheet, since those rows can be stamped after the disconnect
+     * or land after the first deletion read the sheet.
      */
     fun owe(prefs: SharedPreferences, userId: String, spreadsheetId: String, nowMillis: Long) {
         synchronized(LocalCounters) {
@@ -161,6 +185,99 @@ object SpotifyDataPurge {
             prefs.edit().putString(KEY_PENDING, encodePending(next)).commit()
         }
     }
+
+    // ---- Sheet writes on the wire (#340) ------------------------------
+
+    /**
+     * A sheet write [process] began at [startedAtMillis] for [userId] on
+     * [spreadsheetId], by work that had seen [disconnects] disconnects.
+     */
+    data class SheetWrite(
+        val id: String,
+        val process: String,
+        val userId: String,
+        val spreadsheetId: String,
+        val disconnects: Long,
+        val startedAtMillis: Long,
+    )
+
+    /**
+     * Notes, on disk, a sheet write about to go out, by work that began when
+     * [seenDisconnects] disconnects had been made; answers the note's id for
+     * [endSheetWrite].
+     */
+    fun beginSheetWrite(
+        prefs: SharedPreferences,
+        userId: String,
+        spreadsheetId: String,
+        nowMillis: Long,
+        seenDisconnects: Long = disconnects(prefs),
+        process: String = PROCESS,
+    ): String = synchronized(LocalCounters) {
+        val write = SheetWrite(UUID.randomUUID().toString(), process, userId, spreadsheetId, seenDisconnects, nowMillis)
+        prefs.edit().putString(KEY_SHEET_WRITES, encodeSheetWrites(sheetWrites(prefs) + write)).commit()
+        write.id
+    }
+
+    /**
+     * The write noted as [id] has answered or failed. When a disconnect came
+     * since its work began, its user's rows are owed again, up to [nowMillis];
+     * answers whether they are, so the caller can [schedule] the deletion.
+     */
+    fun endSheetWrite(prefs: SharedPreferences, id: String, nowMillis: Long): Boolean = synchronized(LocalCounters) {
+        val writes = sheetWrites(prefs)
+        val write = writes.firstOrNull { it.id == id } ?: return@synchronized false
+        val owed = write.disconnects != disconnects(prefs)
+        val editor = prefs.edit().putString(KEY_SHEET_WRITES, encodeSheetWrites(writes - write))
+        if (owed) {
+            editor.putString(
+                KEY_PENDING,
+                encodePending(pending(prefs) + Pending(write.userId, nowMillis, write.spreadsheetId)),
+            )
+        }
+        editor.commit()
+        owed
+    }
+
+    /**
+     * Settles the notes left by processes that died with a write on the wire;
+     * this [process]'s own are left to end. A dead write that a disconnect
+     * came across is owed up to the latest it can have landed, not up to now:
+     * rows written after connecting again are new data. Answers whether any
+     * deletion was queued.
+     */
+    fun recoverSheetWrites(prefs: SharedPreferences, nowMillis: Long, process: String = PROCESS): Boolean =
+        synchronized(LocalCounters) {
+            val writes = sheetWrites(prefs)
+            val dead = writes.filter { it.process != process }
+            if (dead.isEmpty()) return@synchronized false
+            val count = disconnects(prefs)
+            val owed = dead.filter { it.disconnects != count }.map {
+                Pending(it.userId, minOf(nowMillis, it.startedAtMillis + SHEET_WRITE_MAX_MS), it.spreadsheetId)
+            }
+            val editor = prefs.edit().putString(KEY_SHEET_WRITES, encodeSheetWrites(writes - dead.toSet()))
+            if (owed.isNotEmpty()) editor.putString(KEY_PENDING, encodePending(pending(prefs) + owed))
+            editor.commit()
+            owed.isNotEmpty()
+        }
+
+    fun sheetWrites(prefs: SharedPreferences): List<SheetWrite> {
+        val array = runCatching { JSONArray(prefs.getString(KEY_SHEET_WRITES, null) ?: "[]") }.getOrDefault(JSONArray())
+        return (0 until array.length()).mapNotNull { i ->
+            val entry = array.optJSONObject(i) ?: return@mapNotNull null
+            val id = entry.optString("id").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val userId = entry.optString("userId").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val sheet = entry.optString("spreadsheetId").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            SheetWrite(id, entry.optString("process"), userId, sheet, entry.optLong("disconnects"), entry.optLong("at"))
+        }
+    }
+
+    private fun encodeSheetWrites(writes: List<SheetWrite>): String = JSONArray(
+        writes.map {
+            JSONObject().put("id", it.id).put("process", it.process).put("userId", it.userId)
+                .put("spreadsheetId", it.spreadsheetId).put("disconnects", it.disconnects).put("at", it.startedAtMillis)
+        },
+    ).toString()
 
     /**
      * [prefs] as seen by a job that began when [seenDisconnects] disconnects
@@ -404,11 +521,14 @@ object SpotifyDataPurge {
 
     /**
      * Queues [PurgeWorker] if a sheet deletion is pending; a run already
-     * queued is kept. Called on disconnect and whenever the app asks whether
-     * a deletion is pending, so a run lost to a force-stop is queued again.
+     * queued is kept. Called on disconnect, at every start of the app and of
+     * a like job, and whenever the app asks whether a deletion is pending,
+     * so a run lost to a force-stop is queued again. Settles first what a
+     * dead process left on the wire ([recoverSheetWrites]).
      */
     fun schedule(context: Context) {
         val prefs = context.getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
+        recoverSheetWrites(prefs, System.currentTimeMillis())
         if (pending(prefs).isEmpty()) return
         val request = OneTimeWorkRequestBuilder<PurgeWorker>()
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -423,6 +543,7 @@ object SpotifyDataPurge {
     class PurgeWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
         override fun doWork(): Result {
             val prefs = applicationContext.getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
+            recoverSheetWrites(prefs, System.currentTimeMillis())
             return if (runPending(prefs)) Result.success() else Result.retry()
         }
     }

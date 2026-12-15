@@ -1,6 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../domain/entities/spotify_feature.dart';
+import 'spotify_disconnect_guard.dart';
 
 /// What a `--dart-define-from-file=.env` build was compiled with. Only ever a
 /// seed for [SpotifyTokenStore.seedClientId]; once the store holds a client
@@ -23,9 +24,17 @@ class SpotifyTokenStore {
     required String refreshToken,
     required int expiresAtEpochSec,
   }) async {
-    await _storage.write(key: _keyAccess, value: accessToken);
-    await _storage.write(key: _keyRefresh, value: refreshToken);
-    await _storage.write(key: _keyExpiryEpoch, value: expiresAtEpochSec.toString());
+    await _write(_keyAccess, accessToken);
+    await _write(_keyRefresh, refreshToken);
+    await _write(_keyExpiryEpoch, expiresAtEpochSec.toString());
+  }
+
+  /// A refresh still running when Spotify was disconnected writes nothing
+  /// back (#340): checked before each key, since the disconnect can land
+  /// between two of them.
+  Future<void> _write(String key, String value) async {
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
+    await _storage.write(key: key, value: value);
   }
 
   Future<String?> readAccessToken() => _storage.read(key: _keyAccess);
@@ -38,8 +47,7 @@ class SpotifyTokenStore {
   }
 
   /// The `scope` field of the last token response, as Spotify sent it.
-  Future<void> saveGrantedScopes(String scope) =>
-      _storage.write(key: _keyGrantedScopes, value: scope);
+  Future<void> saveGrantedScopes(String scope) => _write(_keyGrantedScopes, scope);
 
   /// The scopes the current sign-in was granted, or null when no token
   /// response since #322 has said: a sign-in from before it, which asked for

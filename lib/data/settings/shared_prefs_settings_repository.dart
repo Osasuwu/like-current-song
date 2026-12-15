@@ -10,6 +10,7 @@ import '../../domain/entities/pending_like.dart';
 import '../../domain/entities/rule_config.dart';
 import '../../domain/entities/trigger_config.dart';
 import '../../domain/repositories/settings_repository.dart';
+import '../spotify/spotify_disconnect_guard.dart';
 
 class SharedPrefsSettingsRepository implements SettingsRepository {
   static const _keyPattern = 'trigger_pattern';
@@ -172,6 +173,9 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final lines = await _loadRawLogLines(prefs);
     lines.insert(0, log.toLine());
     final clipped = lines.take(300).toList(growable: false);
+    // A line about work still running at a Spotify disconnect names its
+    // tracks; the disconnect emptied the log (#340).
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
     await prefs.setStringList(_keyLogs, clipped);
   }
 
@@ -199,7 +203,12 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   @override
   Future<void> savePendingLikes(List<PendingLike> likes) async {
     final prefs = await SharedPreferences.getInstance();
-    final json = jsonEncode(likes.map((e) => e.toJson()).toList());
+    // Work still running at a Spotify disconnect read the queue before it;
+    // its Spotify entries stay deleted, the other services' are kept (#340).
+    final kept = SpotifyDisconnectGuard.allowsWrites
+        ? likes
+        : likes.where((like) => like.providerId != PendingLike.spotifyProviderId);
+    final json = jsonEncode(kept.map((e) => e.toJson()).toList());
     await prefs.setString(_keyPendingLikes, json);
   }
 
@@ -234,11 +243,14 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final promoted = await loadPromotedTracks();
     if (!promoted.add(trackId)) return;
     final prefs = await SharedPreferences.getInstance();
+    if (!SpotifyDisconnectGuard.allowsWrites) return; // #340
     await prefs.setStringList(_keyPromotedTracks, promoted.toList());
   }
 
   @override
-  Future<void> forgetSpotifyData() async {
+  Future<void> forgetSpotifyData() => SpotifyDisconnectGuard.exempt(_forgetSpotifyData);
+
+  Future<void> _forgetSpotifyData() async {
     final kept = (await loadPendingLikes())
         .where((like) => like.providerId != PendingLike.spotifyProviderId)
         .toList(growable: false);

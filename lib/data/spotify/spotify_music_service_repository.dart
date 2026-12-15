@@ -16,6 +16,7 @@ import '../../domain/repositories/music_service_repository.dart';
 import '../../domain/repositories/platform_service_repository.dart';
 import '../../domain/repositories/settings_repository.dart';
 import 'spotify_client.dart';
+import 'spotify_disconnect_guard.dart';
 import 'spotify_playlist_service.dart';
 import 'spotify_token_store.dart';
 
@@ -66,7 +67,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   // ── Auth ───────────────────────────────────────────────────────
 
   @override
-  Future<SpotifyAuthState> getAuthState() async {
+  Future<SpotifyAuthState> getAuthState() =>
+      SpotifyDisconnectGuard.run(_getAuthState);
+
+  Future<SpotifyAuthState> _getAuthState() async {
     final state = await _readStoredAuthState();
     if (!_shouldRefresh(state)) return state;
 
@@ -263,7 +267,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   /// are keyed by it and the native side may never have cached it. Neither
   /// half of the purge failing keeps the tokens: the sign-out always happens.
   @override
-  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config) async {
+  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config) =>
+      SpotifyDisconnectGuard.run(() => _featuresAwaitingGrant(config));
+
+  Future<Set<SpotifyFeature>> _featuresAwaitingGrant(RuleConfig config) async {
     if (!(await _readStoredAuthState()).connected) {
       return const <SpotifyFeature>{};
     }
@@ -287,18 +294,23 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   @override
   Future<void> disconnect() async {
     final userId = await ensureUserId();
-    await _tokenStore.clear();
-    try {
-      await _platformServiceRepository.purgeSpotifyData(userId: userId);
-    } catch (error) {
-      debugPrint('Could not delete the native Spotify data: $error');
-    }
-    try {
-      await _settingsRepository.forgetSpotifyData();
-    } catch (error) {
-      debugPrint('Could not delete the stored Spotify likes and logs: $error');
-    }
-    await _forgetUserId();
+    // From here on, work already running writes nothing back (#340); the
+    // deletions below are sent after this, so they land after its last write.
+    SpotifyDisconnectGuard.disconnected();
+    await SpotifyDisconnectGuard.exempt(() async {
+      await _tokenStore.clear();
+      try {
+        await _platformServiceRepository.purgeSpotifyData(userId: userId);
+      } catch (error) {
+        debugPrint('Could not delete the native Spotify data: $error');
+      }
+      try {
+        await _settingsRepository.forgetSpotifyData();
+      } catch (error) {
+        debugPrint('Could not delete the stored Spotify likes and logs: $error');
+      }
+      await _forgetUserId();
+    });
   }
 
   /// Drops the cached Spotify user id on both sides of the method channel.
@@ -318,7 +330,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   }
 
   @override
-  Future<void> refreshIfNeeded() async {
+  Future<void> refreshIfNeeded() =>
+      SpotifyDisconnectGuard.run(_refreshIfNeeded);
+
+  Future<void> _refreshIfNeeded() async {
     final state = await _readStoredAuthState();
     if (!_shouldRefresh(state)) return;
     await _refreshAuthState(state);
@@ -341,7 +356,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   // ── Full like workflow ─────────────────────────────────────────
 
   @override
-  Future<LikeResult> likeCurrentTrack() async {
+  Future<LikeResult> likeCurrentTrack() =>
+      SpotifyDisconnectGuard.run(_likeCurrentTrack);
+
+  Future<LikeResult> _likeCurrentTrack() async {
     var accessToken = await _ensureAccessToken();
 
     // 1. Get current track info (with 401 retry)
@@ -362,7 +380,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   }
 
   @override
-  Future<LikeResult> likeTrack(TrackInfo trackInfo) async {
+  Future<LikeResult> likeTrack(TrackInfo trackInfo) =>
+      SpotifyDisconnectGuard.run(() => _likeTrack(trackInfo));
+
+  Future<LikeResult> _likeTrack(TrackInfo trackInfo) async {
     final accessToken = await _ensureAccessToken();
     final ruleConfig = await _settingsRepository.loadRuleConfig();
 
@@ -586,7 +607,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   }
 
   @override
-  Future<int> processPendingLikes(List<PendingLike> pending) async {
+  Future<int> processPendingLikes(List<PendingLike> pending) =>
+      SpotifyDisconnectGuard.run(() => _processPendingLikes(pending));
+
+  Future<int> _processPendingLikes(List<PendingLike> pending) async {
     var processed = 0;
     for (final like in pending) {
       try {
@@ -621,7 +645,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   /// Null when nobody is signed in, or when the lookup failed — the counter
   /// treats that as "count locally for now" rather than an error, so the
   /// failure must not propagate.
-  Future<String?> ensureUserId() async {
+  Future<String?> ensureUserId() =>
+      SpotifyDisconnectGuard.run(_ensureUserId);
+
+  Future<String?> _ensureUserId() async {
     try {
       return await _playlistService.ensureUserId(await _ensureAccessToken());
     } catch (error) {

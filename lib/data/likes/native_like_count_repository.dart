@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/app_constants.dart';
 import '../../domain/repositories/like_count_repository.dart';
+import '../spotify/spotify_disconnect_guard.dart';
 
 /// The device's own like counters, read and written on the native side.
 ///
@@ -15,6 +16,10 @@ import '../../domain/repositories/like_count_repository.dart';
 /// Replies come back loosely typed across the channel, so every one of them is
 /// converted rather than cast: a malformed entry is dropped instead of taking
 /// a whole like down with it.
+///
+/// A like still running at a Spotify disconnect writes nothing here (#340):
+/// the disconnect deleted these counters, so its writes are dropped, and its
+/// counts answer 0.
 class NativeLikeCountRepository implements LikeCountRepository {
   const NativeLikeCountRepository();
 
@@ -41,6 +46,7 @@ class NativeLikeCountRepository implements LikeCountRepository {
   }) async {
     final tally = await _increment(_artistKind, artistId);
     if (trackId == null) return tally;
+    if (!SpotifyDisconnectGuard.allowsWrites) return 0;
     final distinct = await _channel.invokeMethod<int>(
       'recordLocalArtistTrack',
       <String, dynamic>{'id': artistId, 'trackId': trackId},
@@ -70,6 +76,7 @@ class NativeLikeCountRepository implements LikeCountRepository {
 
   @override
   Future<void> recordLikedAt(String trackId, DateTime at) async {
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
     await _channel.invokeMethod<void>('recordLikedAt', <String, dynamic>{
       'id': trackId,
       'atEpochMillis': at.toUtc().millisecondsSinceEpoch,
@@ -102,6 +109,7 @@ class NativeLikeCountRepository implements LikeCountRepository {
   }
 
   Future<int> _increment(String kind, String id) async {
+    if (!SpotifyDisconnectGuard.allowsWrites) return 0;
     final count = await _channel.invokeMethod<int>(
       'incrementLocalCount',
       <String, dynamic>{'kind': kind, 'id': id},
