@@ -362,6 +362,7 @@ def test_housekeeping_retries_at_once_then_at_most_every_interval() -> None:
     hk = _housekeeping.Housekeeping(
         retry=lambda: retries.append(now[0]) or True,
         token_present=lambda: False,
+        disconnects=lambda: 0,
         clock=lambda: now[0],
         retry_every=3600.0,
     )
@@ -380,7 +381,10 @@ def test_housekeeping_reports_a_vanished_spotify_token_once() -> None:
     present = [True]
     fired: list[int] = []
     hk = _housekeeping.Housekeeping(
-        retry=lambda: True, token_present=lambda: present[0], clock=lambda: 0.0
+        retry=lambda: True,
+        token_present=lambda: present[0],
+        disconnects=lambda: 0,
+        clock=lambda: 0.0,
     )
     hk.on_spotify_disconnected = lambda: fired.append(1)
 
@@ -398,7 +402,7 @@ def test_housekeeping_does_not_report_a_token_that_was_never_there() -> None:
 
     fired: list[int] = []
     hk = _housekeeping.Housekeeping(
-        retry=lambda: True, token_present=lambda: False, clock=lambda: 0.0
+        retry=lambda: True, token_present=lambda: False, disconnects=lambda: 0, clock=lambda: 0.0
     )
     hk.on_spotify_disconnected = lambda: fired.append(1)
 
@@ -677,3 +681,265 @@ def test_the_tray_stops_waiting_for_work_that_does_not_end() -> None:
     finally:
         running.cancel()
         loop.call_soon_threadsafe(loop.stop)
+
+
+# ── A disconnect is counted, so a reconnect does not hide it (#340) ────
+
+
+def test_housekeeping_reports_a_disconnect_that_a_reconnect_hid_between_two_ticks() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    count = [0]
+    fired: list[int] = []
+    hk = _housekeeping.Housekeeping(
+        retry=lambda: True,
+        token_present=lambda: True,  # connected again before the tick looked
+        disconnects=lambda: count[0],
+        clock=lambda: 0.0,
+    )
+    hk.on_spotify_disconnected = lambda: fired.append(1)
+
+    hk.tick()
+    assert fired == []
+    count[0] = 1
+    hk.tick()
+    hk.tick()
+    assert fired == [1]
+    count[0] = 2
+    hk.tick()
+    assert fired == [1, 1]
+
+
+def test_housekeeping_does_not_take_an_unreadable_count_for_a_disconnect() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    count: list[int | None] = [3]
+    fired: list[int] = []
+    hk = _housekeeping.Housekeeping(
+        retry=lambda: True,
+        token_present=lambda: True,
+        disconnects=lambda: count[0],
+        clock=lambda: 0.0,
+    )
+    hk.on_spotify_disconnected = lambda: fired.append(1)
+
+    hk.tick()
+    count[0] = None  # half-written by the disconnecting process
+    hk.tick()
+    count[0] = 3
+    hk.tick()
+
+    assert fired == []
+
+
+def test_the_disconnect_count_starts_at_zero_and_counts_each_disconnect(tmp_path) -> None:
+    from like_spotify.extensions import spotify
+
+    assert spotify.disconnects(tmp_path) == 0
+    spotify.count_disconnect(tmp_path)
+    spotify.count_disconnect(tmp_path)
+    assert spotify.disconnects(tmp_path) == 2
+    (tmp_path / spotify.DISCONNECTS_FILE_NAME).write_text("", encoding="utf-8")
+    assert spotify.disconnects(tmp_path) is None
+
+
+def test_disconnecting_counts_a_disconnect_only_when_spotify_was_connected(
+    home, sim, monkeypatch
+) -> None:
+    from like_spotify.extensions import spotify
+
+    _seed_home(home, monkeypatch)
+    _spotify_data.disconnect_spotify(clock=lambda: _at(DISCONNECT))
+    assert spotify.disconnects(home) == 1
+
+    _spotify_data.disconnect_spotify(clock=lambda: _at(AFTER))  # nothing connected now
+    assert spotify.disconnects(home) == 1
+
+
+def test_a_provider_from_before_a_disconnect_leaves_the_new_sign_in_alone(
+    tmp_path, monkeypatch
+) -> None:
+    from like_spotify.extensions import spotify
+
+    token_path = tmp_path / "spotify_token.json"
+    _write(token_path, {"access_token": "at", "refresh_token": "rt", "expires_at": 0})
+    provider = SpotifyMusicProvider(client_id="cid", token_path=token_path)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        "like_spotify.extensions.spotify.requests.post",
+        lambda url, **kw: calls.append(url) or FakeResponse(200, json_body={"access_token": "n", "expires_in": 3600}),
+    )
+    monkeypatch.setattr(
+        "like_spotify.extensions.spotify.requests.get",
+        lambda url, **kw: calls.append(url) or FakeResponse(200, json_body={"id": "user-a"}),
+    )
+    # Disconnected and connected again by another process, within one tick.
+    spotify.count_disconnect(tmp_path)
+    _write(token_path, {"access_token": "at-2", "refresh_token": "rt-2", "expires_at": 0})
+
+    with pytest.raises(AuthError, match="disconnected"):
+        asyncio.run(provider.user_id())
+
+    assert calls == []
+    assert json.loads(token_path.read_text())["access_token"] == "at-2"
+
+
+def test_a_refresh_on_the_wire_across_a_disconnect_and_reconnect_does_not_overwrite_the_new_sign_in(
+    tmp_path, monkeypatch
+) -> None:
+    from like_spotify.extensions import spotify
+
+    token_path = tmp_path / "spotify_token.json"
+    _write(token_path, {"access_token": "at", "refresh_token": "rt", "expires_at": 0})
+    provider = SpotifyMusicProvider(client_id="cid", token_path=token_path)
+
+    def post(url, **kw):
+        spotify.count_disconnect(tmp_path)
+        _write(token_path, {"access_token": "at-2", "refresh_token": "rt-2", "expires_at": 0})
+        return FakeResponse(200, json_body={"access_token": "late-at", "expires_in": 3600})
+
+    monkeypatch.setattr("like_spotify.extensions.spotify.requests.post", post)
+    monkeypatch.setattr(
+        "like_spotify.extensions.spotify.requests.get",
+        lambda url, **kw: FakeResponse(200, json_body={"id": "user-a"}),
+    )
+
+    with pytest.raises(AuthError, match="disconnected"):
+        asyncio.run(provider.user_id())
+
+    assert json.loads(token_path.read_text())["access_token"] == "at-2"
+
+
+def test_a_provider_made_after_a_disconnect_works(tmp_path, monkeypatch) -> None:
+    from like_spotify.extensions import spotify
+
+    spotify.count_disconnect(tmp_path)
+    token_path = tmp_path / "spotify_token.json"
+    _write(token_path, {"access_token": "at", "refresh_token": "rt", "expires_at": time.time() + 3600})
+    provider = SpotifyMusicProvider(client_id="cid", token_path=token_path)
+    monkeypatch.setattr(
+        "like_spotify.extensions.spotify.requests.get",
+        lambda url, **kw: FakeResponse(200, json_body={"id": "user-a"}),
+    )
+
+    assert asyncio.run(provider.user_id()) == "user-a"
+
+
+def test_a_one_shot_like_across_a_disconnect_and_reconnect_still_owes_its_rows(
+    home, sim, monkeypatch
+) -> None:
+    from like_spotify.extensions import spotify
+
+    _seed_home(home, monkeypatch)
+
+    class _Like:
+        async def run_once(self) -> None:
+            spotify.count_disconnect(home)
+            _in_flight_writes(home, sim)  # the token file stays: connected again
+
+    _common.run_one_shot(_Like(), _stub.CliFeedback(), provider=_ServedSpotify(), storage=_storage())
+
+    # The new session's records stay on this computer; the row is owed.
+    assert json.loads((home / "like_cooldown.json").read_text()) == {"trk-9": 2.0}
+    assert sim.sheets["Likes"][-1] == ["", "", "", "", AFTER]
+
+
+# ── A file busy for a moment on Windows (#340) ─────────────────────────
+
+
+def _busy(monkeypatch, path, times: int) -> None:
+    import pathlib
+
+    real = pathlib.Path.unlink
+    left = [times]
+
+    def unlink(self, *a, **kw):
+        if self == path and left[0] > 0:
+            left[0] -= 1
+            raise PermissionError(13, "in use by another process")
+        return real(self, *a, **kw)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+    monkeypatch.setattr(_spotify_data, "_BUSY_RETRY_PAUSE_S", 0.0)
+
+
+def test_a_token_file_busy_for_a_moment_is_still_deleted(home, monkeypatch) -> None:
+    _seed_home(home, monkeypatch)
+    _busy(monkeypatch, home / "spotify_token.json", times=2)
+
+    assert _spotify_data.forget_local() == []
+    assert not (home / "spotify_token.json").exists()
+
+
+def test_a_token_file_that_stays_busy_is_reported(home, monkeypatch) -> None:
+    _seed_home(home, monkeypatch)
+    _busy(monkeypatch, home / "spotify_token.json", times=1000)
+
+    assert _spotify_data.forget_local() == [str(home / "spotify_token.json")]
+
+
+# ── Work that outlives the tray's wait (#340) ──────────────────────────
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.settled: list[tuple] = []
+        self.at_exit: list = []
+
+    def settle(self, *, user_id, spreadsheet_id) -> None:
+        self.settled.append((user_id, spreadsheet_id))
+
+
+def test_work_still_running_after_the_wait_is_settled_again_when_the_process_exits() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    rec = _Recorder()
+    finished = _housekeeping.settle_after_running_work(
+        object(),
+        _ServedSpotify(),
+        _storage(),
+        wait=lambda loop, timeout: False,
+        settle=rec.settle,
+        at_exit=rec.at_exit.append,
+    )
+
+    assert finished is False
+    assert rec.settled == [("user-a", "sheet-1")]
+    assert len(rec.at_exit) == 1
+    rec.at_exit[0]()
+    assert rec.settled == [("user-a", "sheet-1"), ("user-a", "sheet-1")]
+
+
+def test_work_that_finished_in_the_wait_is_settled_once() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    rec = _Recorder()
+    finished = _housekeeping.settle_after_running_work(
+        object(),
+        _ServedSpotify(),
+        _storage(),
+        wait=lambda loop, timeout: True,
+        settle=rec.settle,
+        at_exit=rec.at_exit.append,
+    )
+
+    assert finished is True
+    assert rec.settled == [("user-a", "sheet-1")]
+    assert rec.at_exit == []
+
+
+def test_a_provider_other_than_spotify_settles_nothing() -> None:
+    from like_spotify.hosts import _housekeeping
+
+    rec = _Recorder()
+    _housekeeping.settle_after_running_work(
+        object(),
+        object(),
+        _storage(),
+        wait=lambda loop, timeout: False,
+        settle=rec.settle,
+        at_exit=rec.at_exit.append,
+    )
+
+    assert rec.settled == []
+    assert rec.at_exit == []
