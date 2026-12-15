@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_constants.dart';
 import '../../domain/entities/music_service_exceptions.dart';
+import '../../domain/entities/spotify_feature.dart';
 import '../../domain/entities/track_info.dart';
 import 'spotify_models.dart';
 
@@ -87,12 +88,17 @@ class SpotifyClient {
     return base64Url.encode(digest.bytes).replaceAll('=', '');
   }
 
+  /// The consent page URL. [scopes] defaults to what liking alone needs, so a
+  /// caller that names no feature asks for no more (#322).
   Uri buildAuthorizeUri({
     required String clientId,
     required String redirectUri,
     required String codeChallenge,
     required String state,
+    List<String>? scopes,
   }) {
+    final requested =
+        scopes ?? SpotifyFeature.scopesFor(const <SpotifyFeature>[]);
     return Uri.parse(AppConstants.spotifyAuthorizeUrl).replace(
       queryParameters: <String, String>{
         'client_id': clientId,
@@ -101,8 +107,7 @@ class SpotifyClient {
         'code_challenge_method': 'S256',
         'code_challenge': codeChallenge,
         'state': state,
-        'scope':
-            'user-library-modify user-library-read user-read-playback-state user-follow-modify playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public',
+        'scope': requested.join(' '),
       },
     );
   }
@@ -143,6 +148,7 @@ class SpotifyClient {
       accessToken: json['access_token'] as String,
       refreshToken: json['refresh_token'] as String? ?? '',
       expiresInSec: json['expires_in'] as int,
+      scope: json['scope'] as String?,
     );
   }
 
@@ -171,6 +177,7 @@ class SpotifyClient {
       accessToken: json['access_token'] as String,
       refreshToken: json['refresh_token'] as String? ?? refreshToken,
       expiresInSec: json['expires_in'] as int,
+      scope: json['scope'] as String?,
     );
   }
 

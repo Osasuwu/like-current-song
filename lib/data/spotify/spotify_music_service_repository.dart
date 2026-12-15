@@ -9,6 +9,7 @@ import '../../domain/entities/like_result.dart';
 import '../../domain/entities/pending_like.dart';
 import '../../domain/entities/rule_config.dart';
 import '../../domain/entities/spotify_auth_state.dart';
+import '../../domain/entities/spotify_feature.dart';
 import '../../domain/entities/track_info.dart';
 import '../../domain/repositories/like_count_repository.dart';
 import '../../domain/repositories/music_service_repository.dart';
@@ -46,6 +47,10 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
 
   String? _pendingVerifier;
   String? _pendingState;
+
+  /// What the sign-in in progress asked for: stored as granted when Spotify's
+  /// token response does not say.
+  List<String>? _pendingScopes;
 
   /// The user's client ID, read at call time: it is entered in the app, so a
   /// value held at construction would be the one from before they typed it.
@@ -122,6 +127,12 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
       refreshToken: refreshed.refreshToken,
       expiresAtEpochSec: expiresAtEpochSec,
     );
+    // A sign-in from before #322 learns what it was granted here, on its
+    // first refresh, with no new sign-in.
+    final grantedScope = refreshed.scope;
+    if (grantedScope != null) {
+      await _tokenStore.saveGrantedScopes(grantedScope);
+    }
 
     await _platformServiceRepository.syncSpotifyTokens(
       accessToken: refreshed.accessToken,
@@ -150,26 +161,45 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
 
   // ── OAuth flow ─────────────────────────────────────────────────
 
-  Future<Uri> beginSpotifyAuthorization() async {
+  /// The consent page for [features], or for those the saved rules switch
+  /// on when none are named (#322): a sign-in asks only for what is on.
+  Future<Uri> beginSpotifyAuthorization({
+    Set<SpotifyFeature>? features,
+  }) async {
     final clientId = await _requireClientId();
+    final wanted = features ??
+        SpotifyFeature.enabledBy(await _settingsRepository.loadRuleConfig());
+    final scopes = SpotifyFeature.scopesFor(wanted);
     final verifier = _spotifyClient.createCodeVerifier();
     final challenge = _spotifyClient.codeChallenge(verifier);
     final state = DateTime.now().millisecondsSinceEpoch.toString();
     _pendingVerifier = verifier;
     _pendingState = state;
+    _pendingScopes = scopes;
 
     return _spotifyClient.buildAuthorizeUri(
       clientId: clientId,
       redirectUri: AppConstants.spotifyRedirectUri,
       codeChallenge: challenge,
       state: state,
+      scopes: scopes,
     );
   }
 
   Future<SpotifyAuthState> completeAuthorization(Uri uri) async {
     final state = uri.queryParameters['state'];
     final code = uri.queryParameters['code'];
+    final error = uri.queryParameters['error'];
 
+    if (error != null) {
+      // The user pressed Cancel on the consent page (`access_denied`), or
+      // Spotify refused the request. Nothing was granted and the old sign-in,
+      // if any, is untouched.
+      _pendingState = null;
+      _pendingVerifier = null;
+      _pendingScopes = null;
+      throw Exception('Spotify sign-in was not completed ($error)');
+    }
     if (state == null || code == null) {
       throw Exception('Spotify callback is missing state/code');
     }
@@ -191,6 +221,9 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
       refreshToken: token.refreshToken,
       expiresAtEpochSec: expiresAt.millisecondsSinceEpoch ~/ 1000,
     );
+    await _tokenStore.saveGrantedScopes(
+      token.scope ?? (_pendingScopes ?? const <String>[]).join(' '),
+    );
 
     await _platformServiceRepository.syncSpotifyTokens(
       accessToken: token.accessToken,
@@ -204,6 +237,7 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
 
     _pendingState = null;
     _pendingVerifier = null;
+    _pendingScopes = null;
 
     return SpotifyAuthState(
       accessToken: token.accessToken,
@@ -218,6 +252,28 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     final authorizeUri = await beginSpotifyAuthorization();
     await _spotifyClient.launchAuthPage(authorizeUri);
     return getAuthState();
+  }
+
+  @override
+  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config) async {
+    if (!(await _readStoredAuthState()).connected) {
+      return const <SpotifyFeature>{};
+    }
+    return SpotifyFeature.missingFrom(
+      await _tokenStore.readGrantedScopes(),
+      SpotifyFeature.enabledBy(config),
+    );
+  }
+
+  /// Signs in again with the PKCE flow and the same redirect, asking for what
+  /// [config] switches on. A scope only a switched-off feature used is not
+  /// asked for again, so it drops off here.
+  @override
+  Future<void> requestGrant(RuleConfig config) async {
+    final authorizeUri = await beginSpotifyAuthorization(
+      features: SpotifyFeature.enabledBy(config),
+    );
+    await _spotifyClient.launchAuthPage(authorizeUri);
   }
 
   @override

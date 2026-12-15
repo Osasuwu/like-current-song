@@ -14,6 +14,7 @@ import 'package:like_spotify_mobile_app/domain/entities/music_routing.dart';
 import 'package:like_spotify_mobile_app/domain/entities/pending_like.dart';
 import 'package:like_spotify_mobile_app/domain/entities/rule_config.dart';
 import 'package:like_spotify_mobile_app/domain/entities/spotify_auth_state.dart';
+import 'package:like_spotify_mobile_app/domain/entities/spotify_feature.dart';
 import 'package:like_spotify_mobile_app/domain/entities/trigger_config.dart';
 import 'package:like_spotify_mobile_app/domain/entities/triple_tap_status.dart';
 import 'package:like_spotify_mobile_app/domain/entities/undo_window.dart';
@@ -191,6 +192,9 @@ class AppControllerHarness {
     for (final repository in <MockMusicServiceRepository>[spotify, ytmusic]) {
       when(() => repository.getAuthState())
           .thenAnswer((_) async => const SpotifyAuthState.disconnected());
+      // Every sign-in covers every rule unless a test says otherwise (#322).
+      when(() => repository.featuresAwaitingGrant(any()))
+          .thenAnswer((_) async => const <SpotifyFeature>{});
     }
 
     when(() => appLinks.uriLinkStream)
