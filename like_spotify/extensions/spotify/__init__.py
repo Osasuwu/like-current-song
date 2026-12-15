@@ -191,8 +191,22 @@ class SpotifyMusicProvider(MusicProvider):
         self._client_id = client_id
         self._token_path = token_path
         self._tokens: dict = _load_tokens(token_path)
+        # #323 — a token file this provider was loaded from, and that is gone
+        # now, was deleted by a disconnect (the CLI or the Settings window,
+        # another process): the copy in memory must not be used, nor
+        # refreshed and written back.
+        self._loaded_from_file = token_path.exists()
         self._lock = threading.Lock()
         self._user_id_cache: str | None = None
+        # Unlike the cache, kept when a disconnect is noticed (#323): a host
+        # whose work was still running then owes that user's sheet rows again.
+        # In memory only.
+        self._served_user_id: str | None = None
+
+    @property
+    def served_user_id(self) -> str | None:
+        """The Spotify user id this provider last answered, if any (#323)."""
+        return self._served_user_id
 
     # ── MusicProvider ─────────────────────────────────────────────────
 
@@ -371,11 +385,16 @@ class SpotifyMusicProvider(MusicProvider):
         tokens.setdefault("scope", requested)
         self._tokens = tokens
         _save_tokens(self._token_path, self._tokens)
+        self._loaded_from_file = True
 
     # ── Internals ─────────────────────────────────────────────────────
 
     def _access_token(self) -> str:
         with self._lock:
+            if self._loaded_from_file and not self._token_path.exists():
+                self._tokens = {}
+                self._user_id_cache = None
+                raise AuthError("Spotify was disconnected; connect it again in Settings")
             if not self._tokens.get("refresh_token") and not self._tokens.get("access_token"):
                 raise AuthError("not authenticated; run `like-current-song --setup` first")
             if time.time() > self._tokens.get("expires_at", 0) - 60:
@@ -407,7 +426,14 @@ class SpotifyMusicProvider(MusicProvider):
         # leaves `scope` out keeps the stored one.
         if "scope" in fresh:
             self._tokens["scope"] = fresh["scope"]
-        _save_tokens(self._token_path, self._tokens)
+        try:
+            # Never re-creates the file: a disconnect may have deleted it while
+            # the refresh was on the wire (#323), and the tokens must stay gone.
+            _save_tokens(self._token_path, self._tokens, must_exist=self._loaded_from_file)
+        except FileNotFoundError:
+            self._tokens = {}
+            self._user_id_cache = None
+            raise AuthError("Spotify was disconnected; connect it again in Settings") from None
 
     def _get_currently_playing_sync(self) -> CurrentTrack | None:
         token = self._access_token()
@@ -658,6 +684,7 @@ class SpotifyMusicProvider(MusicProvider):
         uid = r.json().get("id")
         if not uid:
             raise AuthError("/me did not return an id")
+        self._served_user_id = uid
         return uid
 
 
@@ -673,9 +700,18 @@ def _load_tokens(path: Path) -> dict:
         return {}
 
 
-def _save_tokens(path: Path, tokens: dict) -> None:
+def _save_tokens(path: Path, tokens: dict, *, must_exist: bool = False) -> None:
+    """Write *tokens* to *path*. With *must_exist*, only over a file that is
+    still there: opening it for update fails when it is gone, so a deletion
+    that lands first wins (FileNotFoundError)."""
+    data = json.dumps(tokens, indent=2)
+    if must_exist:
+        with path.open("r+", encoding="utf-8") as f:
+            f.write(data)
+            f.truncate()
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(tokens, indent=2), encoding="utf-8")
+    path.write_text(data, encoding="utf-8")
 
 
 def _augment_tokens(payload: dict) -> dict:

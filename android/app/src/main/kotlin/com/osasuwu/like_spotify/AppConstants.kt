@@ -100,6 +100,16 @@ object AppConstants {
     const val KEY_PROMOTED_TRACKS = "promoted_tracks"
 
     /**
+     * When each entry of [KEY_TRACK_LIKE_COUNTS], [KEY_ARTIST_LIKE_COUNTS] and
+     * [KEY_ARTIST_LIKED_TRACKS] was last written, epoch milliseconds, keyed
+     * the way those stores are: the dates [LocalCounters.expire] goes by
+     * (#328). They hold the same ids as the stores they date.
+     */
+    const val KEY_TRACK_LIKE_COUNTS_UPDATED_AT = "track_like_counts_updated_at"
+    const val KEY_ARTIST_LIKE_COUNTS_UPDATED_AT = "artist_like_counts_updated_at"
+    const val KEY_ARTIST_LIKED_TRACKS_UPDATED_AT = "artist_liked_tracks_updated_at"
+
+    /**
      * Set once the counters Dart kept in its own store before #197 have been
      * folded in. The fold adds the two stores together, which is right exactly
      * once, so this is what stops a second call from counting them twice.

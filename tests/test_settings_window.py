@@ -197,3 +197,52 @@ def test_keyboard_check_refuses_a_combo_the_tray_cannot_register(monkeypatch) ->
 
     (problem,) = window._keyboard_problems(s)
     assert problem.startswith("Like hotkey 'ctrl+a+b'")
+
+
+def test_disconnect_spotify_button_deletes_after_a_yes_and_shows_what_is_pending(
+    root, tmp_path, monkeypatch
+) -> None:
+    """#323: the window says while a sheet deletion waits, and its Disconnect
+    button runs the disconnect only once the user said yes."""
+    import json
+    import time
+
+    from like_spotify.hosts import _common
+    from like_spotify.hosts.settings import model, services
+
+    monkeypatch.setattr(_common, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(_common, "SPOTIFY_TOKEN_FILE", tmp_path / "spotify_token.json")
+    monkeypatch.setattr(_common, "GOOGLE_TOKEN_FILE", tmp_path / "google_token.json")
+    monkeypatch.setattr(_common, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
+    monkeypatch.setattr(services, "autostart_enabled", lambda: None)
+    _common.CONFIG_FILE.write_text(json.dumps({"spotify": {"client_id": "x"}}), encoding="utf-8")
+    pending = tmp_path / "spotify_deletion_pending.json"
+    pending.write_text(
+        json.dumps([{"user_id": "user-a", "spreadsheet_id": "s", "disconnected_at": 1.0}]),
+        encoding="utf-8",
+    )
+    runs: list[int] = []
+
+    def disconnect() -> str:
+        runs.append(1)
+        pending.unlink()  # the sheet answered this time
+        return "done-message"
+
+    monkeypatch.setattr(services, "disconnect_spotify", disconnect)
+    w = window.SettingsWindow(root, model.ConfigDocument(), from_tray=True)
+    assert w.v_spotify_deletion.get() != ""
+
+    monkeypatch.setattr(window.messagebox, "askyesno", lambda *a, **k: False)
+    w._on_disconnect_spotify()
+    assert runs == []
+
+    monkeypatch.setattr(window.messagebox, "askyesno", lambda *a, **k: True)
+    w._on_disconnect_spotify()
+    deadline = time.monotonic() + 5
+    while w.v_status.get() != "done-message" and time.monotonic() < deadline:
+        root.update()
+        time.sleep(0.05)
+
+    assert runs == [1]
+    assert w.v_status.get() == "done-message"
+    assert w.v_spotify_deletion.get() == ""

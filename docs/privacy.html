@@ -163,6 +163,21 @@
   is configured, the counter stays entirely local and no Google sign-in is asked for.
 </p>
 
+<p>
+  <strong>These rows last 180 days.</strong> A <code>Likes</code> row expires 180 days
+  after the track was last liked, an <code>ArtistTracks</code> row 180 days after it was
+  written. The next time the phone or the computer reads the tab, it erases the
+  identifiers of every expired row, leaving only its date, so the row no longer says
+  whose like or which track it was; a later like of that track starts a new count. You
+  do not have to do anything, and the desktop app does not need to be running for the
+  phone to do it. The phone's own local counter follows the same rule: how often a track
+  or an artist was liked, when a track was last liked and which tracks of an artist it
+  has seen are erased from the phone 180 days after the last like that touched them, the
+  next time the app runs; only the record of which artists the app followed and which
+  tracks it promoted for you is kept, while those actions are on and after you turn them
+  off, so that the app never follows again an artist you unfollowed yourself.
+</p>
+
 <h2>What is never done</h2>
 
 <ul>
@@ -198,6 +213,87 @@
   <li><strong>The shared counter</strong> — its rows live in your own spreadsheet, so
       deleting them is deleting rows, or the sheet itself. Nobody else has a copy.</li>
 </ul>
+
+<h3>Disconnecting Spotify deletes your Spotify data within 5 days</h3>
+
+<p>
+  When you press <em>Disconnect</em> for Spotify in the Android app, the app stops
+  calling Spotify and deletes your Spotify data, as Spotify's developer terms require,
+  <strong>within 5 days at most</strong>:
+</p>
+
+<ul>
+  <li><strong>On the phone, at once</strong>: the tokens, your Spotify user id, the
+      like counters, the artist-track set, the record of artists followed and tracks
+      promoted, the undo journal, the cached playlist ids, any queued Spotify likes and
+      the in-app log (its lines name tracks). YouTube Music's own records stay.</li>
+  <li><strong>On the shared counter sheet, as soon as the sheet can be reached</strong>:
+      every row of yours on both tabs (<code>Likes</code> and
+      <code>ArtistTracks</code>) has its identifiers and count cleared. Only the row's
+      timestamp is left, holding no Spotify identifier, so the other devices' rows do
+      not shift. If the sheet cannot be reached (no network, or the counter's Google
+      sign-in has lapsed), <em>Connected services</em> says the deletion is pending and
+      the app retries at least once a day until it succeeds. Sign the counter in again
+      if it stays pending. The rows are cleared on the sheet that was set up when you
+      disconnected, even if you change or remove it in the settings afterwards; a
+      sheet you have since deleted took your rows with it. With no sheet set up there
+      is nothing to clear there.</li>
+  <li><strong>A Spotify like already running</strong> when you disconnect writes nothing
+      more on the phone, and whatever it wrote to the sheet is cleared with the rest.</li>
+</ul>
+
+<p>
+  Two cases the app cannot handle for you, because it is no longer running or no longer
+  allowed in:
+</p>
+
+<ul>
+  <li><strong>Uninstalling the app</strong> removes everything on the phone, but the app
+      gets no chance to touch the sheet. Your rows stay in the spreadsheet you own:
+      delete those rows (the ones with your Spotify user id in the first column), or the
+      whole spreadsheet, from Google Sheets or Drive. Press <em>Disconnect</em> before
+      uninstalling to have the app do it.</li>
+  <li><strong>Removing the app's access on your Spotify account page</strong>
+      (<a href="https://www.spotify.com/account/apps/">spotify.com/account/apps</a>)
+      stops the app reaching Spotify, but the app does not learn of it until its next
+      like fails. Press <em>Disconnect</em> in the app as well, or uninstall it and
+      delete your rows from the sheet as above.</li>
+</ul>
+
+<p>
+  On desktop, press <em>Disconnect and delete data…</em> under Spotify in the Settings
+  window, or run <code>like-current-song disconnect-spotify</code>. It does the same
+  within the same 5 days:
+</p>
+
+<ul>
+  <li><strong>On the computer, at once</strong>, in <code>~/.like_spotify/</code>: the
+      Spotify tokens (<code>spotify_token.json</code>), the like-cooldown record
+      (<code>like_cooldown.json</code>), the Spotify entries of the followed-artist and
+      promoted-track records (<code>followed_artists.json</code>,
+      <code>promoted_tracks.json</code>) and the log (<code>startup.log</code>, emptied).
+      The undo journal and the cached ids live only in the running tray's memory; the
+      tray restarts without them. A like still running when you disconnect is let
+      finish first, and whatever it wrote, here or on the sheet, is deleted as well.
+      YouTube Music's records, the Google sign-in and <code>config.json</code> stay.</li>
+  <li><strong>On the counter sheet</strong>: your rows are cleared as described above.
+      If the sheet cannot be reached, the Settings window says the deletion is pending,
+      and the tray retries it when it starts and every hour while it runs (on macOS and
+      Linux, which have no tray, run the command again). Disconnecting again also
+      retries it. The rows are cleared on the sheet that was set up when you
+      disconnected, even if you change it in Settings afterwards; a sheet you have since
+      deleted took your rows with it. With no sheet set up there is nothing to clear
+      there.</li>
+</ul>
+
+<p>
+  The desktop finds your rows by your Spotify user id, which it asks Spotify for when you
+  disconnect. If it cannot (no network, or access already removed on your Spotify
+  account page), the data on the computer is still deleted, but your sheet rows are
+  not: the command and the window say so. Delete those rows yourself as described above.
+  Deleting <code>~/.like_spotify/</code> by hand, instead of disconnecting, leaves the
+  sheet rows too.
+</p>
 
 <p>
   Because the project holds no data about you, there is nothing for the maintainer to

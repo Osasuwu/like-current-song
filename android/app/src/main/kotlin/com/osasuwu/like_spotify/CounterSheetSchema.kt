@@ -56,4 +56,14 @@ object CounterSheetSchema {
 
     /** `updated_at` on the [LIKES_TAB]. */
     val UPDATED_AT_COLUMN = columnOf(LIKES_HEADER, "updated_at")
+
+    /**
+     * Days a row survives without a new like (#321). Past it the row is
+     * expired: the first half to read the tab clears every cell left of its
+     * timestamp, leaving a tombstone with no id in it. Readers skip a row
+     * whose user or id cell is empty. All three halves apply it: the
+     * desktop (#321), [LikeCounter] and the Dart repository (#327), each
+     * through its own copy of [CounterRetention].
+     */
+    const val RETENTION_DAYS = 180
 }

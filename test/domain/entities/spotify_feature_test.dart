@@ -174,6 +174,46 @@ void main() {
     });
   });
 
+  group('switchOn', () {
+    final wanted = RuleConfig.legacyDefaults().copyWith(
+      likeDestination: LikeDestination.both,
+      likePlaylistName: 'Trigger likes',
+      followArtistEnabled: true,
+    );
+    final current = SpotifyFeature.switchOff(
+      wanted,
+      {SpotifyFeature.playlists, SpotifyFeature.followArtist},
+    ).copyWith(likeCooldownMinutes: wanted.likeCooldownMinutes + 3);
+
+    test('takes only the covered switches from the wanted rules', () {
+      final on = SpotifyFeature.switchOn(
+        current,
+        {SpotifyFeature.followArtist},
+        from: wanted,
+      );
+
+      expect(on.followArtistEnabled, isTrue);
+      expect(on.likeDestination, LikeDestination.native);
+      expect(on.archiveRemoveEnabled, isFalse);
+      expect(on.likeCooldownMinutes, current.likeCooldownMinutes);
+    });
+
+    test('the playlist feature brings back every playlist switch', () {
+      final on = SpotifyFeature.switchOn(
+        current,
+        {SpotifyFeature.playlists},
+        from: wanted,
+      );
+
+      expect(on.likeDestination, LikeDestination.both);
+      expect(on.likePlaylistName, 'Trigger likes');
+      expect(on.archiveRemoveEnabled, wanted.archiveRemoveEnabled);
+      expect(on.bestEnabled, wanted.bestEnabled);
+      expect(on.followArtistEnabled, isFalse);
+      expect(on.likeCooldownMinutes, current.likeCooldownMinutes);
+    });
+  });
+
   test('parseScopes reads Spotify\'s space-separated field', () {
     expect(
       SpotifyFeature.parseScopes('user-library-read  user-follow-modify '),
