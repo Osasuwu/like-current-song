@@ -42,7 +42,12 @@ you sign in from its Settings window.
   YouTube Music's records stay. Your rows on the shared counter sheet (both
   tabs) are cleared to their date as soon as the sheet answers; until then
   Connected services shows the deletion as pending, and it is retried at
-  least daily. A queued background Spotify like is cancelled.
+  least daily. The rows are cleared on the sheet that was set up when you
+  disconnected, even if you change or remove it in the settings afterwards; a
+  sheet since deleted took the rows with it, and with no sheet set up there is
+  nothing to clear. A queued background Spotify like is cancelled, and one
+  already running writes nothing more on the phone; anything it wrote to the
+  sheet is cleared as well.
 
 ## [1.6.0] - 2026-12-03
 
