@@ -48,6 +48,19 @@ you sign in from its Settings window.
   nothing to clear. A queued background Spotify like is cancelled, and one
   already running writes nothing more on the phone; anything it wrote to the
   sheet is cleared as well.
+- Desktop: the same disconnect, as a *Disconnect and delete data…* button
+  under Spotify in the Settings window and as
+  `like-current-song disconnect-spotify` (#323). It deletes the Spotify
+  tokens, the like-cooldown record, the Spotify entries of the
+  followed-artist and promoted-track records and the log in
+  `~/.like_spotify/`, and clears your rows on both counter-sheet tabs. A
+  sheet that cannot be reached leaves the deletion pending: the window says
+  so, and the tray retries it at start and every hour. A running tray stops
+  using the deleted tokens and restarts without them, once a like still
+  running has finished; what that like wrote is deleted too, and a token
+  refresh under way does not write the tokens back. The rows are cleared on
+  the sheet set up at the disconnect, even if it is changed afterwards; a
+  sheet since deleted needs nothing more.
 - **Android: Spotify is asked only for the permissions the switched-on features
   use (#322).** A fresh sign-in with every extra action off asks for what
   liking needs (`user-read-playback-state`, `user-library-modify`,

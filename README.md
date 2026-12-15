@@ -384,6 +384,7 @@ The wizard is re-runnable; existing tokens are kept unless you pass
 like-current-song             # Windows: tray host with the hotkey (default Ctrl+Shift+Alt+W)
 like-current-song like-once   # any OS: like the currently-playing track and exit
 like-current-song discard-once # any OS: dislike the current track and take it out of your playlists (no like)
+like-current-song disconnect-spotify # any OS: sign out of Spotify and delete your Spotify data (here and on the counter sheet)
 like-current-song --config    # print config + token paths
 like-current-song --settings  # open the settings window
 ```

@@ -133,6 +133,31 @@ def describe_create_failure(error: Exception) -> str:
     return f"Could not create the spreadsheet: {error}"
 
 
+# ── Spotify disconnect (#323) ──────────────────────────────────────────
+
+
+def disconnect_spotify() -> str:
+    """Sign out of Spotify and delete its data; the status line to show.
+
+    Blocking (it asks Spotify for the user id and clears the sheet rows), so
+    the window runs it on a worker thread. Never raises: the window shows
+    what happened either way.
+    """
+    from .. import _spotify_data
+
+    try:
+        return _spotify_data.describe(_spotify_data.disconnect_spotify())
+    except Exception as e:
+        return f"Could not finish disconnecting Spotify: {e}. Press Disconnect again."
+
+
+def spotify_deletion_pending() -> bool:
+    """Whether deleting Spotify data from the counter sheet still waits."""
+    from .. import _spotify_data
+
+    return bool(_spotify_data.pending_deletions())
+
+
 # ── Autostart (Windows only) ───────────────────────────────────────────
 
 

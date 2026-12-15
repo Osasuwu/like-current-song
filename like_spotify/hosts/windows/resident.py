@@ -31,7 +31,7 @@ from like_spotify.extensions.tray_hotkey_trigger import (
 
 from like_spotify.extensions.tray_hotkey_trigger.win_hotkeys import HotkeyTaken
 
-from .. import _common, _setup
+from .. import _common, _housekeeping, _setup, _spotify_data
 from .._stub import CliFeedback
 from . import tray
 from .autostart import _autostart_enabled, _autostart_set, migrate_legacy_entry
@@ -120,7 +120,7 @@ def _run_like_once() -> int:
         post_like_actions=post_actions,
         like_destination=destination,
     )
-    return _common.run_one_shot(pipeline, feedback)
+    return _common.run_one_shot(pipeline, feedback, provider=provider, storage=storage)
 
 
 def _run_discard_once() -> int:
@@ -142,7 +142,7 @@ def _run_discard_once() -> int:
             title="Like Current Song — setup required",
         )
         return 2
-    return _common.run_one_shot(pipeline, feedback)
+    return _common.run_one_shot(pipeline, feedback, provider=provider)
 
 
 # ── Startup logging + shell-readiness ───────────────────────────────────
@@ -286,6 +286,10 @@ def main(argv: list[str] | None = None) -> int:
         return _run_like_once()
     if args.command == "discard-once":
         return _run_discard_once()
+    if args.command == "disconnect-spotify":
+        from .. import _spotify_data
+
+        return _spotify_data.run_cli()
 
     # Resident tray host — the login-launched path. Log the launch context
     # and funnel any startup crash to the log before pythonw lets it die
@@ -334,6 +338,10 @@ class _Wiring:
     discard_trigger: object | None
     undo_hotkey: str
     undo_trigger: object | None
+    # The pipeline's provider and storage, for what a Spotify disconnect
+    # owes once the work in flight has finished (#323).
+    provider: object = None
+    storage: object = None
 
     @property
     def discard_enabled(self) -> bool:
@@ -403,6 +411,8 @@ def _build_wiring(cfg: dict, feedback, *, make_trigger=make_tray_hotkey_trigger)
         discard_trigger=make_trigger(hotkey=remove_hotkey) if discard_enabled else None,
         undo_hotkey=undo_hotkey,
         undo_trigger=make_trigger(hotkey=undo_hotkey) if undo_enabled else None,
+        provider=provider,
+        storage=storage,
     )
 
 
@@ -611,6 +621,10 @@ class _SettingsLauncher:
         self._proc = None
         self._lock = threading.Lock()
 
+    def is_open(self) -> bool:
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
+
     def open(self) -> bool:
         """Launch the window. False if one is already open."""
         with self._lock:
@@ -699,6 +713,10 @@ def _report_reload_error(e: BaseException, *, restart) -> None:
 
 
 def _run_resident_host() -> int:
+    # A Spotify data deletion left pending on the counter sheet is retried
+    # now and hourly (#323), even on a launch that stops at "not signed in".
+    housekeeping = _housekeeping.Housekeeping()
+    housekeeping.start()
     feedback = None
     while True:
         cfg = _common.load_config()
@@ -755,6 +773,32 @@ def _run_resident_host() -> int:
         loop.call_soon_threadsafe(loop.stop)
         icon.stop()
 
+    def on_spotify_disconnected() -> None:
+        # The wiring still holds the Spotify tokens and cached ids in memory;
+        # a fresh process starts without them (#323). Not while the Settings
+        # window the disconnect came from is still open: the new tray would
+        # offer a second one. Runs on the housekeeping thread, so it may wait.
+        while settings.is_open():
+            time.sleep(1.0)
+        # A like in flight at the disconnect may still write its records and
+        # its sheet row: stop new presses, let it finish, then delete what it
+        # wrote (#323). Only Spotify's provider serves a user id this way.
+        runtime.stop()
+        _housekeeping.wait_for_running_work(loop, _housekeeping.SETTLE_TIMEOUT_S)
+        provider = runtime.wiring.provider
+        if hasattr(provider, "served_user_id"):
+            try:
+                _spotify_data.settle_after_disconnect(
+                    user_id=provider.served_user_id,
+                    spreadsheet_id=getattr(runtime.wiring.storage, "spreadsheet_id", None),
+                )
+            except Exception:
+                import traceback
+
+                _log("settling the Spotify disconnect failed:\n" + traceback.format_exc())
+        _log("Spotify was disconnected; restarting the tray")
+        restart()
+
     def on_settings_saved() -> None:
         try:
             runtime.reload(_common.load_config())
@@ -783,6 +827,7 @@ def _run_resident_host() -> int:
             pass
 
     settings = _SettingsLauncher(on_settings_saved)
+    housekeeping.on_spotify_disconnected = on_spotify_disconnected
 
     def on_settings(_icon, _item):
         if not settings.open():
