@@ -28,6 +28,13 @@ import java.util.TimeZone
  * Follow-artist counts on a second tab, [ARTIST_SHEET]: one row per distinct
  * (user id, artist id, track id), so an artist's number is how many of their
  * tracks were liked, not how many times ([recordArtistTrack]).
+ *
+ * Rows expire (#327): every call that reads a tab first clears the rows past
+ * [CounterSheetSchema.RETENTION_DAYS] up to their timestamp
+ * ([CounterRetention.sweep]) and only then counts, so an expired row is never
+ * counted and a refused clear fails the call. Nothing here is cached: each
+ * call reads the tab afresh, so a row another device cleared is never written
+ * into.
  */
 object LikeCounter {
     private const val HTTP_TIMEOUT_MS = 5_000
@@ -188,10 +195,13 @@ object LikeCounter {
     }
 
     /** A timestamp in the same shape the desktop writes: `%Y-%m-%dT%H:%M:%SZ`. */
-    fun nowIso(): String {
+    fun nowIso(): String = iso(System.currentTimeMillis())
+
+    /** [at] (epoch milliseconds) in the shape of [nowIso]. */
+    fun iso(at: Long): String {
         val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
         format.timeZone = TimeZone.getTimeZone("UTC")
-        return format.format(Date())
+        return format.format(Date(at))
     }
 
     /**
@@ -209,6 +219,8 @@ object LikeCounter {
         target: Target,
         trackId: String,
         wasAlreadyLiked: Boolean = false,
+        connect: (String) -> HttpURLConnection = NETWORK,
+        now: Long = System.currentTimeMillis(),
     ): CountOutcome {
         val token = try {
             GoogleTokens.fresh(prefs, GoogleTokens.COUNTER)
@@ -220,17 +232,19 @@ object LikeCounter {
         return try {
             // A read that failed is not the same as a pair with no row: append
             // on a failed read would duplicate the row and restart its count.
-            val read = get(token, "$API_BASE/${target.spreadsheetId}/values/${encode(SHEET)}")
-            val body = read.body
+            val read = get(token, "$API_BASE/${target.spreadsheetId}/values/${encode(SHEET)}", connect)
+            val fetched = read.body
                 ?: return CountOutcome.failed("the counter sheet could not be read", read.status)
+            val swept = cleared(token, target.spreadsheetId, CounterRetention.LIKES, fetched, now, connect)
+            val body = swept.body ?: return expiredNotCleared(swept.status)
             val existing = findRow(body, target.userId, trackId)
-            val now = nowIso()
+            val stamp = iso(now)
             if (existing != null) {
                 val (row, current) = existing
                 val next = current + 1
                 val base = "$API_BASE/${target.spreadsheetId}/values"
                 val countCell = encode("$SHEET!${CounterSheetSchema.COUNT_COLUMN}$row")
-                val written = update(token, "$base/$countCell", next)
+                val written = update(token, "$base/$countCell", next, connect)
                 if (written !in 200..299) {
                     return CountOutcome.failed("the counter sheet refused the new count", written)
                 }
@@ -239,7 +253,7 @@ object LikeCounter {
                 // The count is already on the sheet at this point, so a failed
                 // timestamp write is reported as the success it mostly is.
                 val stampCell = encode("$SHEET!${CounterSheetSchema.UPDATED_AT_COLUMN}$row")
-                afterCountWritten(next) { update(token, "$base/$stampCell", now) }
+                afterCountWritten(next) { update(token, "$base/$stampCell", stamp, connect) }
             } else {
                 val next = if (wasAlreadyLiked) 2 else 1
                 val row = listOf(
@@ -247,9 +261,9 @@ object LikeCounter {
                     trackId,
                     next,
                     if (wasAlreadyLiked) "TRUE" else "FALSE",
-                    now,
+                    stamp,
                 )
-                val (status, _) = append(token, target.spreadsheetId, SHEET, row)
+                val (status, _) = append(token, target.spreadsheetId, SHEET, row, connect)
                 if (status !in 200..299) {
                     return CountOutcome.failed("the counter sheet refused a new row", status)
                 }
@@ -294,7 +308,13 @@ object LikeCounter {
      * track inside one round trip is rare, and the cost is one count off by
      * one. Do not add a lock here without revisiting that decision.
      */
-    fun decrement(prefs: SharedPreferences, target: Target, trackId: String): CountOutcome {
+    fun decrement(
+        prefs: SharedPreferences,
+        target: Target,
+        trackId: String,
+        connect: (String) -> HttpURLConnection = NETWORK,
+        now: Long = System.currentTimeMillis(),
+    ): CountOutcome {
         val token = try {
             GoogleTokens.fresh(prefs, GoogleTokens.COUNTER)
         } catch (failure: GoogleTokens.RefreshFailure) {
@@ -303,20 +323,23 @@ object LikeCounter {
             return CountOutcome.failed(unreachable(e))
         }
         return try {
-            val read = get(token, "$API_BASE/${target.spreadsheetId}/values/${encode(SHEET)}")
-            val body = read.body
+            val read = get(token, "$API_BASE/${target.spreadsheetId}/values/${encode(SHEET)}", connect)
+            val fetched = read.body
                 ?: return CountOutcome.failed("the counter sheet could not be read", read.status)
+            // An expired row is cleared, not lowered: its count is gone with it.
+            val swept = cleared(token, target.spreadsheetId, CounterRetention.LIKES, fetched, now, connect)
+            val body = swept.body ?: return expiredNotCleared(swept.status)
             val (row, next) = decrementPlan(body, target.userId, trackId)
                 ?: return CountOutcome.counted(0)
             val base = "$API_BASE/${target.spreadsheetId}/values"
             val countCell = encode("$SHEET!${CounterSheetSchema.COUNT_COLUMN}$row")
-            val written = update(token, "$base/$countCell", next)
+            val written = update(token, "$base/$countCell", next, connect)
             if (written !in 200..299) {
                 return CountOutcome.failed("the counter sheet refused the lowered count", written)
             }
             // As in increment: the count is on the sheet, so the timestamp is best effort.
             val stampCell = encode("$SHEET!${CounterSheetSchema.UPDATED_AT_COLUMN}$row")
-            afterCountWritten(next) { update(token, "$base/$stampCell", nowIso()) }
+            afterCountWritten(next) { update(token, "$base/$stampCell", iso(now), connect) }
         } catch (e: Exception) {
             CountOutcome.failed(unreachable(e))
         }
@@ -339,6 +362,7 @@ object LikeCounter {
         artistId: String,
         trackId: String,
         connect: (String) -> HttpURLConnection = NETWORK,
+        now: Long = System.currentTimeMillis(),
         // Runs once this like's row is on the sheet, so an undo (#273) clears
         // only a row the like wrote.
         onAppended: () -> Unit = {},
@@ -352,7 +376,7 @@ object LikeCounter {
         }
         return try {
             val read = get(token, "$API_BASE/${target.spreadsheetId}/values/${encode(ARTIST_SHEET)}", connect)
-            val body = read.body ?: return CountOutcome.failed(
+            val fetched = read.body ?: return CountOutcome.failed(
                 if (read.status == 400) {
                     "the counter sheet has no $ARTIST_SHEET tab. Add one with the header " +
                         CounterSheetSchema.ARTIST_TRACKS_HEADER.joinToString(", ")
@@ -361,9 +385,11 @@ object LikeCounter {
                 },
                 read.status,
             )
+            val swept = cleared(token, target.spreadsheetId, CounterRetention.ARTIST_TRACKS, fetched, now, connect)
+            val body = swept.body ?: return expiredNotCleared(swept.status)
             val (seen, count) = artistTrackTally(body, target.userId, artistId, trackId)
             if (seen) return CountOutcome.counted(count)
-            val row = listOf(target.userId, artistId, trackId, nowIso())
+            val row = listOf(target.userId, artistId, trackId, iso(now))
             val (status, _) = append(token, target.spreadsheetId, ARTIST_SHEET, row, connect)
             if (status !in 200..299) {
                 return CountOutcome.failed("the counter sheet refused a new $ARTIST_SHEET row", status)
@@ -390,6 +416,7 @@ object LikeCounter {
         artistId: String,
         trackId: String,
         connect: (String) -> HttpURLConnection = NETWORK,
+        now: Long = System.currentTimeMillis(),
     ): String? {
         val token = try {
             GoogleTokens.fresh(prefs, GoogleTokens.COUNTER)
@@ -400,8 +427,10 @@ object LikeCounter {
         }
         return try {
             val read = get(token, "$API_BASE/${target.spreadsheetId}/values/${encode(ARTIST_SHEET)}", connect)
-            val body = read.body
+            val fetched = read.body
                 ?: return "the counter sheet's $ARTIST_SHEET tab could not be read (HTTP ${read.status})"
+            val swept = cleared(token, target.spreadsheetId, CounterRetention.ARTIST_TRACKS, fetched, now, connect)
+            val body = swept.body ?: return expiredNotCleared(swept.status).failure
             val row = artistTrackRow(body, target.userId, artistId, trackId) ?: return null
             val status = clear(token, target.spreadsheetId, "$ARTIST_SHEET!A$row:D$row", connect)
             if (status in 200..299) null else "the counter sheet refused to clear $ARTIST_SHEET row $row (HTTP $status)"
@@ -449,6 +478,29 @@ object LikeCounter {
     private fun unreachable(e: Exception): String =
         "the counter sheet could not be reached: ${e.javaClass.simpleName}"
 
+    private fun expiredNotCleared(status: Int): CountOutcome =
+        CountOutcome.failed("the counter sheet refused to clear its rows past ${CounterSheetSchema.RETENTION_DAYS} days", status)
+
+    /**
+     * [body], a read of [tab], once its expired rows are cleared on the sheet
+     * (#327); no call when none expired. A refused clear answers its status
+     * and no body, so the caller fails instead of counting an id that should
+     * be gone.
+     */
+    private fun cleared(
+        token: String,
+        spreadsheetId: String,
+        tab: CounterRetention.Tab,
+        body: String,
+        now: Long,
+        connect: (String) -> HttpURLConnection,
+    ): Answer {
+        val sweep = CounterRetention.sweep(body, tab, now)
+        if (sweep.ranges.isEmpty()) return Answer(200, body)
+        val status = batchClear(token, spreadsheetId, sweep.ranges, connect)
+        return if (status in 200..299) Answer(status, sweep.body) else Answer(status, null)
+    }
+
     /** One call's answer: the status, and the body when it was a success. */
     private class Answer(val status: Int, val body: String?)
 
@@ -470,8 +522,13 @@ object LikeCounter {
         JSONObject().put("values", JSONArray().put(JSONArray(cells))).toString()
 
     /** One cell write; answers the status the sheet gave it. */
-    private fun update(token: String, url: String, value: Any): Int {
-        val connection = open(token, "$url?valueInputOption=RAW", "PUT")
+    private fun update(
+        token: String,
+        url: String,
+        value: Any,
+        connect: (String) -> HttpURLConnection = NETWORK,
+    ): Int {
+        val connection = open(token, "$url?valueInputOption=RAW", "PUT", connect)
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
         OutputStreamWriter(connection.outputStream).use { it.write(writeBody(listOf(value))) }
@@ -516,6 +573,20 @@ object LikeCounter {
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
         OutputStreamWriter(connection.outputStream).use { it.write("{}") }
+        return connection.responseCode
+    }
+
+    /** Clears every range in [ranges] in one call; answers the status the sheet gave it. */
+    private fun batchClear(
+        token: String,
+        spreadsheetId: String,
+        ranges: List<String>,
+        connect: (String) -> HttpURLConnection,
+    ): Int {
+        val connection = open(token, "$API_BASE/$spreadsheetId/values:batchClear", "POST", connect)
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        OutputStreamWriter(connection.outputStream).use { it.write(CounterRetention.batchClearBody(ranges)) }
         return connection.responseCode
     }
 

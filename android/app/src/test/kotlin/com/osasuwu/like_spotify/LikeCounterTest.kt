@@ -351,6 +351,8 @@ class LikeCounterTest {
             "artist-a",
             "t2",
             connect = sheet::open,
+            // 2026-01-05: every row of artistTab is within 180 days of it.
+            now = 1_767_571_200_000L,
         )
 
         assertNull(failure)
@@ -366,6 +368,117 @@ class LikeCounterTest {
                 ),
             ),
             sheet.requests,
+        )
+    }
+
+    // ---- rows past 180 days (#327) -------------------------------------------------
+
+    // 2026-09-20T00:00:00Z. EXPIRED is 181 days before it, KEPT 179.
+    private val now = 1_789_862_400_000L
+    private val expired = "2026-03-23T00:00:00Z"
+    private val kept = "2026-03-25T00:00:00Z"
+    private val base = "https://sheets.googleapis.com/v4/spreadsheets/sheet-1/values"
+
+    /** A sheet whose every tab reads [body], and which answers a batchClear with [clearStatus]. */
+    private fun sheetReading(body: String, clearStatus: Int = 200) = FakeSheet { method, url ->
+        when {
+            method == "GET" -> FakeSheet.Reply(200, body)
+            url.endsWith("values:batchClear") -> FakeSheet.Reply(clearStatus, "{}")
+            else -> FakeSheet.Reply(200, """{"updates":{"updatedRange":"Likes!A4:E4"}}""")
+        }
+    }
+
+    private val likesTab = """
+        {"values":[
+          ["user_id","track_id","count","backfilled","updated_at"],
+          ["me","t1","7","FALSE","$expired"],
+          ["me","t2","4","FALSE","$kept"]
+        ]}
+    """.trimIndent()
+
+    @Test
+    fun `a like of a track whose row expired clears the row first and starts again at one`() {
+        val sheet = sheetReading(likesTab)
+
+        val outcome = LikeCounter.increment(
+            FakeSheet.signedInPrefs(), LikeCounter.Target("sheet-1", "me"), "t1",
+            connect = sheet::open, now = now,
+        )
+
+        assertEquals(LikeCounter.CountOutcome.counted(1), outcome)
+        assertEquals(
+            listOf(
+                FakeSheet.Request("GET", "$base/Likes", ""),
+                FakeSheet.Request(
+                    "POST",
+                    "https://sheets.googleapis.com/v4/spreadsheets/sheet-1/values:batchClear",
+                    """{"ranges":["Likes!A2:D2"]}""",
+                ),
+                FakeSheet.Request(
+                    "POST",
+                    "$base/Likes:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
+                    """{"values":[["me","t1",1,"FALSE","2026-09-20T00:00:00Z"]]}""",
+                ),
+            ),
+            sheet.requests,
+        )
+    }
+
+    @Test
+    fun `a clear the sheet refuses fails the like and writes nothing`() {
+        val sheet = sheetReading(likesTab, clearStatus = 503)
+
+        val outcome = LikeCounter.increment(
+            FakeSheet.signedInPrefs(), LikeCounter.Target("sheet-1", "me"), "t1",
+            connect = sheet::open, now = now,
+        )
+
+        assertNull(outcome.count)
+        assertEquals(503, outcome.httpCode)
+        assertEquals(listOf("GET", "POST"), sheet.requests.map { it.method })
+    }
+
+    @Test
+    fun `an undo of a like whose row expired clears it and lowers nothing`() {
+        val sheet = sheetReading(likesTab)
+
+        val outcome = LikeCounter.decrement(
+            FakeSheet.signedInPrefs(), LikeCounter.Target("sheet-1", "me"), "t1",
+            connect = sheet::open, now = now,
+        )
+
+        assertEquals(LikeCounter.CountOutcome.counted(0), outcome)
+        assertEquals(listOf("GET", "POST"), sheet.requests.map { it.method })
+        assertTrue(sheet.requests[1].url.endsWith("values:batchClear"))
+    }
+
+    @Test
+    fun `an expired artist track is cleared and drops out of the artist's count`() {
+        val sheet = sheetReading(
+            """
+                {"values":[
+                  ["user_id","artist_id","track_id","created_at"],
+                  ["me","artist-a","t-old","$expired"],
+                  ["me","artist-a","t-kept","$kept"]
+                ]}
+            """.trimIndent(),
+        )
+
+        val outcome = LikeCounter.recordArtistTrack(
+            FakeSheet.signedInPrefs(), LikeCounter.Target("sheet-1", "me"), "artist-a", "t-new",
+            connect = sheet::open, now = now,
+        )
+
+        // t-kept and t-new; t-old is gone.
+        assertEquals(LikeCounter.CountOutcome.counted(2), outcome)
+        assertEquals(
+            listOf("GET", "POST", "POST"),
+            sheet.requests.map { it.method },
+        )
+        assertEquals("""{"ranges":["ArtistTracks!A2:C2"]}""", sheet.requests[1].body)
+        assertEquals(
+            """{"values":[["me","artist-a","t-new","2026-09-20T00:00:00Z"]]}""",
+            sheet.requests[2].body,
         )
     }
 }
