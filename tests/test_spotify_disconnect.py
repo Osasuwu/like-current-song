@@ -671,8 +671,9 @@ def test_the_tray_stops_waiting_for_work_that_does_not_end() -> None:
     async def listener() -> None:
         await asyncio.sleep(3600)
 
-    asyncio.run_coroutine_threadsafe(listener(), loop)
+    running = asyncio.run_coroutine_threadsafe(listener(), loop)
     try:
         assert _housekeeping.wait_for_running_work(loop, timeout=0.2) is False
     finally:
+        running.cancel()
         loop.call_soon_threadsafe(loop.stop)
