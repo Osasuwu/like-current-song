@@ -571,10 +571,16 @@ def run_one_shot(pipeline, feedback, *, provider=None, storage=None) -> int:
     # Only Spotify's provider serves a user id this way.
     spotify = provider is not None and hasattr(provider, "served_user_id")
     was_connected = spotify and SPOTIFY_TOKEN_FILE.exists()
+    from like_spotify.extensions.spotify import disconnects
+
+    seen = disconnects(SPOTIFY_TOKEN_FILE.parent) if was_connected else None
     try:
         return _run_one_shot(pipeline, feedback)
     finally:
-        if was_connected and not SPOTIFY_TOKEN_FILE.exists():
+        now = disconnects(SPOTIFY_TOKEN_FILE.parent) if was_connected else None
+        # Also after a reconnect that put a token file back (#340).
+        recounted = seen is not None and now is not None and now != seen
+        if was_connected and (recounted or not SPOTIFY_TOKEN_FILE.exists()):
             from . import _spotify_data
 
             try:

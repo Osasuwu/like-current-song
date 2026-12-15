@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:like_spotify_mobile_app/core/app_constants.dart';
 import 'package:like_spotify_mobile_app/data/settings/shared_prefs_settings_repository.dart';
+import 'package:like_spotify_mobile_app/data/spotify/spotify_disconnect_guard.dart';
 import 'package:like_spotify_mobile_app/domain/entities/app_log.dart';
 import 'package:like_spotify_mobile_app/domain/entities/pending_like.dart';
 import 'package:like_spotify_mobile_app/domain/entities/rule_config.dart';
@@ -199,6 +200,40 @@ void main() {
       await repo.forgetSpotifyData();
 
       final later = SharedPrefsSettingsRepository();
+      expect(await later.loadPromotedTracks(), isEmpty);
+      expect(await later.loadLogs(), isEmpty);
+    });
+
+    test('work still running at the disconnect writes none of it back (#340)',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      // The queue as a pending-like retry read it before the disconnect.
+      final readBefore = <PendingLike>[
+        queued('sp-track', 'spotify'),
+        queued('yt-track', 'ytmusic'),
+      ];
+      await repo.savePendingLikes(readBefore);
+
+      await SpotifyDisconnectGuard.run(() async {
+        SpotifyDisconnectGuard.disconnected();
+        // The disconnect's own deletion goes through wherever it is called.
+        await repo.forgetSpotifyData();
+        await repo.savePendingLikes(readBefore);
+        await repo.addPendingLike(queued('sp-late', 'spotify'));
+        await repo.markTrackPromoted('sp-track');
+        await repo.appendLog(AppLog(
+          at: DateTime.utc(2026, 12, 14),
+          actionType: 'like_track',
+          targetId: 'sp-track',
+          message: 'Liked: Song sp-track',
+        ));
+      });
+
+      final later = SharedPrefsSettingsRepository();
+      expect(
+        (await later.loadPendingLikes()).map((like) => like.trackId),
+        <String>['yt-track'],
+      );
       expect(await later.loadPromotedTracks(), isEmpty);
       expect(await later.loadLogs(), isEmpty);
     });

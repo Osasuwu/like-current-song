@@ -40,6 +40,8 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 		// Every app run drops the local counters past 180 days (#328). A sweep
 		// that throws must not keep the app from starting.
 		runCatching { LocalCounters.expire(prefs(), System.currentTimeMillis()) }
+		// And settles a counter-sheet write a killed run left on the wire (#340).
+		runCatching { SpotifyDataPurge.schedule(applicationContext) }
 
 		MethodChannel(
 			flutterEngine.dartExecutor.binaryMessenger,
@@ -128,6 +130,28 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					)
 					SpotifyDataPurge.schedule(applicationContext)
 					result.success(pending)
+				}
+
+				// A counter-sheet write Dart is about to send, and its end (#340):
+				// a disconnect in between owes the user's rows again.
+				"beginSpotifySheetWrite" -> {
+					val userId = call.argument<String>("userId")?.takeIf { it.isNotBlank() }
+					val spreadsheetId = call.argument<String>("spreadsheetId")?.takeIf { it.isNotBlank() }
+					if (userId == null || spreadsheetId == null) {
+						result.success(null)
+					} else {
+						result.success(
+							SpotifyDataPurge.beginSheetWrite(prefs(), userId, spreadsheetId, System.currentTimeMillis()),
+						)
+					}
+				}
+
+				"endSpotifySheetWrite" -> {
+					val lease = call.argument<String>("lease")
+					if (lease != null && SpotifyDataPurge.endSheetWrite(prefs(), lease, System.currentTimeMillis())) {
+						SpotifyDataPurge.schedule(applicationContext)
+					}
+					result.success(null)
 				}
 
 				"isSpotifySheetPurgePending" -> {
@@ -555,6 +579,13 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 
 					AppConstants.ACTION_LOG_EVENT -> {
 						val value = intent.getStringExtra(AppConstants.EXTRA_LOG) ?: return
+						// A like job's line from before a disconnect names its track (#340).
+						val seen = if (intent.hasExtra(AppConstants.EXTRA_LOG_DISCONNECTS)) {
+							intent.getLongExtra(AppConstants.EXTRA_LOG_DISCONNECTS, 0L)
+						} else {
+							null
+						}
+						if (SpotifyDataPurge.isStale(prefs(), seen)) return
 						val payload = mutableMapOf<String, Any?>("type" to "log", "value" to value)
 						intent.getStringExtra(AppConstants.EXTRA_LOG_ACTION_TYPE)?.let { payload["actionType"] = it }
 						intent.getStringExtra(AppConstants.EXTRA_LOG_TARGET_ID)?.let { payload["targetId"] = it }

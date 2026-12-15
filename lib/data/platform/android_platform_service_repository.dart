@@ -11,6 +11,7 @@ import '../../domain/entities/trigger_config.dart';
 import '../../domain/entities/triple_tap_status.dart';
 import '../../domain/entities/undo_window.dart';
 import '../../domain/repositories/platform_service_repository.dart';
+import '../spotify/spotify_disconnect_guard.dart';
 
 class AndroidPlatformServiceRepository implements PlatformServiceRepository {
   final MethodChannel _methodChannel =
@@ -231,6 +232,8 @@ class AndroidPlatformServiceRepository implements PlatformServiceRepository {
 
   @override
   Future<void> markArtistFollowed(String artistId) async {
+    // A follow still running at a Spotify disconnect records nothing (#340).
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
     await _methodChannel.invokeMethod<void>(
       'markArtistFollowed',
       <String, dynamic>{'id': artistId},
@@ -252,6 +255,8 @@ class AndroidPlatformServiceRepository implements PlatformServiceRepository {
     required int expiresAtEpochSec,
     required String clientId,
   }) async {
+    // A refresh still running at a disconnect puts no tokens back (#340).
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
     await _methodChannel.invokeMethod<void>('syncSpotifyTokens', <String, dynamic>{
       'accessToken': accessToken,
       'refreshToken': refreshToken,

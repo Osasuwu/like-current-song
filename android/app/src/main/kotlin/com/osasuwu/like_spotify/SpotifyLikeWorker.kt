@@ -67,44 +67,50 @@ class SpotifyLikeWorker(
      * How many Spotify disconnects had been made when this job began (#323).
      * WorkManager cannot stop a job that is already running, so a disconnect
      * meanwhile is told apart by this count moving: [prefs] then drops every
-     * write, and [oweSheetAfterDisconnect] owes the sheet rows again.
+     * write, and the job's sheet note owes the sheet rows again.
      */
     private var seenDisconnects = 0L
 
-    /** The counter sheet this job read or wrote, if any. */
+    /**
+     * The note, on disk, that this job writes to the counter sheet (#340),
+     * taken when it first touches the sheet and kept until the job ends: a
+     * disconnect in between owes the rows again once the job has written all
+     * it will, and an app killed meanwhile leaves the note for the next
+     * start ([SpotifyDataPurge.recoverSheetWrites]).
+     */
     @Volatile
-    private var sheetUsed: LikeCounter.Target? = null
+    private var sheetNote: String? = null
 
     override fun doWork(): Result {
+        // Settles what a job killed with the app left on the sheet.
+        runCatching { SpotifyDataPurge.schedule(applicationContext) }
         seenDisconnects = SpotifyDataPurge.disconnects(rawPrefs())
         return try {
             runJob()
         } finally {
-            runCatching { oweSheetAfterDisconnect() }
+            runCatching { endSheetNote() }
         }
     }
 
-    /**
-     * A disconnect came while this job used the counter sheet: its rows can
-     * be stamped after the disconnect, or land after the deletion read the
-     * sheet, so they are owed again, on the sheet they went to, now that the
-     * job has written all it will.
-     */
-    private fun oweSheetAfterDisconnect() {
-        val sheet = sheetUsed ?: return
-        val raw = rawPrefs()
-        if (SpotifyDataPurge.disconnects(raw) == seenDisconnects) return
-        SpotifyDataPurge.owe(raw, sheet.userId, sheet.spreadsheetId, System.currentTimeMillis())
-        SpotifyDataPurge.schedule(applicationContext)
+    private fun endSheetNote() {
+        val note = sheetNote ?: return
+        if (SpotifyDataPurge.endSheetWrite(rawPrefs(), note, System.currentTimeMillis())) {
+            SpotifyDataPurge.schedule(applicationContext)
+        }
     }
 
     /** Whether Spotify was disconnected since this job began. */
     private fun disconnectedSinceStart(): Boolean =
         SpotifyDataPurge.disconnects(rawPrefs()) != seenDisconnects
 
-    /** Notes [target] as used by this job, and answers it. */
+    /** Notes [target] as written by this job, before the first write, and answers it. */
+    @Synchronized
     private fun usingSheet(target: LikeCounter.Target): LikeCounter.Target {
-        sheetUsed = target
+        if (sheetNote == null) {
+            sheetNote = SpotifyDataPurge.beginSheetWrite(
+                rawPrefs(), target.userId, target.spreadsheetId, System.currentTimeMillis(), seenDisconnects,
+            )
+        }
         return target
     }
 
@@ -802,6 +808,8 @@ class SpotifyLikeWorker(
                 // was never there, so every like fell through to the local count and
                 // the user's sheet stayed empty with nothing to say why.
                 getCurrentUserId(prefs, token)
+                // A job the disconnect came across writes no new row (#340).
+                if (disconnectedSinceStart()) return null
                 return LikeCounter.target(prefs, MusicProvider.SPOTIFY)?.let { usingSheet(it) }
             }
 
@@ -841,6 +849,7 @@ class SpotifyLikeWorker(
         trackId: String,
     ): Int? {
         getCurrentUserId(prefs, token)
+        if (disconnectedSinceStart()) return null // #340
         val target = LikeCounter.target(prefs, MusicProvider.SPOTIFY)?.let { usingSheet(it) } ?: return null
         val outcome = ArtistFollowing.sheetTrackCount(prefs, target, artistId, trackId, ::journal)
         outcome.count?.let { return it }
@@ -1156,6 +1165,8 @@ class SpotifyLikeWorker(
             .putExtra(AppConstants.EXTRA_LOG, message)
             .putExtra(AppConstants.EXTRA_LOG_ACTION_TYPE, actionType)
             .putExtra(AppConstants.EXTRA_LOG_RESULT, result)
+            // Checked again where the line is handed to Dart: a disconnect can land in between (#340).
+            .putExtra(AppConstants.EXTRA_LOG_DISCONNECTS, seenDisconnects)
         if (targetId != null) intent.putExtra(AppConstants.EXTRA_LOG_TARGET_ID, targetId)
         if (httpCode != null) intent.putExtra(AppConstants.EXTRA_LOG_HTTP_CODE, httpCode)
         androidx.localbroadcastmanager.content.LocalBroadcastManager

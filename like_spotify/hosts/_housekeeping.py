@@ -14,6 +14,9 @@ a separate one):
   First it waits for the work still running (`wait_for_running_work`): a
   like in flight at the disconnect may still write its records and its
   sheet row, which `_spotify_data.settle_after_disconnect` then deletes.
+  A disconnect is also told by the disconnect count moving (#340), so one
+  followed by a reconnect between two ticks is not missed. Work still running
+  when the wait gives up is settled again at exit (`settle_after_running_work`).
 
 Toolkit-free and clock-injected, so `tick` is tested directly; `start` only
 runs it on a daemon thread every `TICK_S`.
@@ -22,9 +25,12 @@ runs it on a daemon thread every `TICK_S`.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import threading
 import time
 from typing import Callable
+
+from like_spotify.extensions import spotify as _spotify
 
 from . import _common, _spotify_data
 
@@ -58,12 +64,52 @@ def wait_for_running_work(loop: asyncio.AbstractEventLoop, timeout: float) -> bo
         return False
 
 
+def settle_after_running_work(
+    loop: asyncio.AbstractEventLoop,
+    provider,
+    storage,
+    *,
+    wait: Callable[[asyncio.AbstractEventLoop, float], bool] = wait_for_running_work,
+    settle: Callable[..., None] | None = None,
+    at_exit: Callable[[Callable[[], None]], object] = atexit.register,
+    timeout: float = SETTLE_TIMEOUT_S,
+) -> bool:
+    """Lets the Spotify work running on *loop* finish, then deletes what it
+    wrote after the disconnect (#323). Work that outlives the wait is settled
+    again when the process exits: `atexit` runs after the executor threads its
+    blocking legs run in have been joined, so after its last write (#340).
+    True when everything finished in the wait. Only Spotify's provider serves
+    a user id this way; another settles nothing."""
+    finished = wait(loop, timeout)
+    if not hasattr(provider, "served_user_id"):
+        return finished
+    settle = settle if settle is not None else _spotify_data.settle_after_disconnect
+
+    def settle_now() -> None:
+        settle(
+            user_id=provider.served_user_id,
+            spreadsheet_id=getattr(storage, "spreadsheet_id", None),
+        )
+
+    def settle_at_exit() -> None:
+        try:
+            settle_now()
+        except Exception:
+            pass  # the sheet part stays pending and is retried at the next start
+
+    if not finished:
+        at_exit(settle_at_exit)
+    settle_now()
+    return finished
+
+
 class Housekeeping:
     def __init__(
         self,
         *,
         retry: Callable[[], bool] | None = None,
         token_present: Callable[[], bool] | None = None,
+        disconnects: Callable[[], int | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         retry_every: float = RETRY_EVERY_S,
     ) -> None:
@@ -73,12 +119,18 @@ class Housekeeping:
             if token_present is not None
             else lambda: _common.SPOTIFY_TOKEN_FILE.exists()
         )
+        self._disconnects = (
+            disconnects
+            if disconnects is not None
+            else lambda: _spotify.disconnects(_common.SPOTIFY_TOKEN_FILE.parent)
+        )
+        self._seen_disconnects: int | None = None
         self._clock = clock
         self._retry_every = retry_every
         self._next_retry: float | None = None
         self._had_token: bool | None = None
         #: Called once, from the housekeeping thread, when the Spotify token
-        #: file that was there is gone.
+        #: file that was there is gone, or a disconnect was counted (#340).
         self.on_spotify_disconnected: Callable[[], None] | None = None
 
     def tick(self) -> None:
@@ -92,7 +144,15 @@ class Housekeeping:
         present = self._token_present()
         vanished = bool(self._had_token) and not present
         self._had_token = present
-        if vanished and self.on_spotify_disconnected is not None:
+        count = self._disconnects()
+        counted = (
+            count is not None
+            and self._seen_disconnects is not None
+            and count != self._seen_disconnects
+        )
+        if count is not None:
+            self._seen_disconnects = count
+        if (vanished or counted) and self.on_spotify_disconnected is not None:
             self.on_spotify_disconnected()
 
     def start(self) -> threading.Thread:

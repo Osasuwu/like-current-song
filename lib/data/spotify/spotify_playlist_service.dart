@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'spotify_client.dart';
+import 'spotify_disconnect_guard.dart';
 
 /// Manages playlist lookup (paginated search with in-memory cache), creation,
 /// and track add/remove via SpotifyClient.
@@ -178,8 +179,12 @@ class SpotifyPlaylistService {
   /// anyone whose rules were off never had one, and every like they made went
   /// to the local count with the shared sheet left empty.
   Future<String?> ensureUserId(String accessToken) async {
-    _cachedUserId ??= await _client.getCurrentUserId(accessToken);
-    return _cachedUserId;
+    final cached = _cachedUserId;
+    if (cached != null) return cached;
+    final userId = await _client.getCurrentUserId(accessToken);
+    // Looked up across a disconnect: not kept for whoever signs in next (#340).
+    if (SpotifyDisconnectGuard.allowsWrites) _cachedUserId = userId;
+    return userId;
   }
 
   /// Force-clear the playlist name → ID cache.

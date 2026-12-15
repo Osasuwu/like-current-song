@@ -225,6 +225,108 @@ class SpotifyDataPurgeTest {
         )
     }
 
+    // ---- A sheet write on the wire at the disconnect (#340) ------------
+
+    @Test
+    fun `a sheet write that was on the wire at a disconnect owes the user's rows when it ends`() {
+        val prefs = usedPrefs()
+        val write = SpotifyDataPurge.beginSheetWrite(prefs, "spotify-user", "sheet-1", nowMillis = disconnectedAt - 1_000L)
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+        val ended = disconnectedAt + 4_000L
+
+        val owed = SpotifyDataPurge.endSheetWrite(prefs, write, nowMillis = ended)
+
+        assertTrue(owed)
+        assertEquals(
+            listOf(
+                SpotifyDataPurge.Pending("spotify-user", disconnectedAt, "sheet-1"),
+                SpotifyDataPurge.Pending("spotify-user", ended, "sheet-1"),
+            ),
+            SpotifyDataPurge.pending(prefs),
+        )
+        assertEquals(emptyList<SpotifyDataPurge.SheetWrite>(), SpotifyDataPurge.sheetWrites(prefs))
+    }
+
+    @Test
+    fun `a sheet write with no disconnect meanwhile owes nothing and leaves no note`() {
+        val prefs = usedPrefs()
+        val write = SpotifyDataPurge.beginSheetWrite(prefs, "spotify-user", "sheet-1", nowMillis = 1L)
+
+        assertFalse(SpotifyDataPurge.endSheetWrite(prefs, write, nowMillis = 2L))
+
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(prefs))
+        assertEquals(emptyList<SpotifyDataPurge.SheetWrite>(), SpotifyDataPurge.sheetWrites(prefs))
+    }
+
+    @Test
+    fun `a job that began before the disconnect owes the sheet write it starts after it`() {
+        val prefs = usedPrefs()
+        val jobSaw = SpotifyDataPurge.disconnects(prefs)
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+
+        val write = SpotifyDataPurge.beginSheetWrite(
+            prefs, "spotify-user", "sheet-1", nowMillis = disconnectedAt + 1L, seenDisconnects = jobSaw,
+        )
+
+        assertTrue(SpotifyDataPurge.endSheetWrite(prefs, write, nowMillis = disconnectedAt + 2L))
+    }
+
+    @Test
+    fun `a write left noted by a process that died is owed at the next start, up to the longest a write runs`() {
+        val prefs = usedPrefs()
+        val startedAt = disconnectedAt - 1_000L
+        SpotifyDataPurge.beginSheetWrite(prefs, "spotify-user", "sheet-1", nowMillis = startedAt, process = "killed")
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+
+        val owed = SpotifyDataPurge.recoverSheetWrites(prefs, nowMillis = disconnectedAt + 86_400_000L, process = "next")
+
+        assertTrue(owed)
+        assertEquals(
+            listOf(
+                SpotifyDataPurge.Pending("spotify-user", disconnectedAt, "sheet-1"),
+                // Not up to now: a like made after connecting again is new data.
+                SpotifyDataPurge.Pending("spotify-user", startedAt + 600_000L, "sheet-1"),
+            ),
+            SpotifyDataPurge.pending(prefs),
+        )
+        assertEquals(emptyList<SpotifyDataPurge.SheetWrite>(), SpotifyDataPurge.sheetWrites(prefs))
+    }
+
+    @Test
+    fun `a write left noted by a process that died with no disconnect since is only dropped`() {
+        val prefs = usedPrefs()
+        SpotifyDataPurge.beginSheetWrite(prefs, "spotify-user", "sheet-1", nowMillis = 1L, process = "killed")
+
+        assertFalse(SpotifyDataPurge.recoverSheetWrites(prefs, nowMillis = 2L, process = "next"))
+
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(prefs))
+        assertEquals(emptyList<SpotifyDataPurge.SheetWrite>(), SpotifyDataPurge.sheetWrites(prefs))
+    }
+
+    @Test
+    fun `a write still on the wire in this process is left to end itself`() {
+        val prefs = usedPrefs()
+        SpotifyDataPurge.beginSheetWrite(prefs, "spotify-user", "sheet-1", nowMillis = 1L, process = "this")
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+
+        assertFalse(SpotifyDataPurge.recoverSheetWrites(prefs, nowMillis = disconnectedAt + 1L, process = "this"))
+
+        assertEquals(listOf("spotify-user"), SpotifyDataPurge.sheetWrites(prefs).map { it.userId })
+        assertEquals(1, SpotifyDataPurge.pending(prefs).size)
+    }
+
+    @Test
+    fun `a job's log line reaches the app only if no disconnect came since the job began`() {
+        val prefs = usedPrefs()
+        val jobSaw = SpotifyDataPurge.disconnects(prefs)
+
+        assertFalse(SpotifyDataPurge.isStale(prefs, jobSaw))
+        // Lines from the listener and YouTube Music carry no count.
+        assertFalse(SpotifyDataPurge.isStale(prefs, null))
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+        assertTrue(SpotifyDataPurge.isStale(prefs, jobSaw))
+    }
+
     // ---- userRows -------------------------------------------------
 
     @Test

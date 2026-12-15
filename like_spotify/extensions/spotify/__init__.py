@@ -176,6 +176,34 @@ def grant_declined_message(features, reason: str) -> str:
 # to the legacy endpoints.
 LIBRARY_FALLBACK_STATUSES = frozenset({403, 404})
 
+#: Next to the token file: how many times Spotify was disconnected here, as a
+#: bare integer (#340). Holds no Spotify data. A provider, a tray or a one-shot
+#: like that saw another count when it began belongs to an earlier session,
+#: even when a reconnect has put a token file back since.
+DISCONNECTS_FILE_NAME = "spotify_disconnects"
+
+
+def disconnects(config_dir: Path) -> int | None:
+    """The disconnects counted in *config_dir*: 0 with no file, None when the
+    file cannot be read as a count (another process is writing it)."""
+    path = Path(config_dir) / DISCONNECTS_FILE_NAME
+    try:
+        return int(path.read_text(encoding="utf-8").strip())
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        return None
+
+
+def count_disconnect(config_dir: Path) -> None:
+    """Counts one disconnect in *config_dir*, before its deletions run."""
+    path = Path(config_dir) / DISCONNECTS_FILE_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(str((disconnects(config_dir) or 0) + 1), encoding="utf-8")
+    # Atomic, so a reader never sees half a number.
+    tmp.replace(path)
+
 
 class SpotifyMusicProvider(MusicProvider):
     # Set once the generic `/me/library` endpoints have proven unavailable to
@@ -196,6 +224,9 @@ class SpotifyMusicProvider(MusicProvider):
         # another process): the copy in memory must not be used, nor
         # refreshed and written back.
         self._loaded_from_file = token_path.exists()
+        # #340 — a disconnect counted since then is one even if a reconnect has
+        # put a token file back: those are the next session's tokens.
+        self._disconnects_seen = disconnects(token_path.parent)
         self._lock = threading.Lock()
         self._user_id_cache: str | None = None
         # Unlike the cache, kept when a disconnect is noticed (#323): a host
@@ -386,15 +417,26 @@ class SpotifyMusicProvider(MusicProvider):
         self._tokens = tokens
         _save_tokens(self._token_path, self._tokens)
         self._loaded_from_file = True
+        self._disconnects_seen = disconnects(self._token_path.parent)
 
     # ── Internals ─────────────────────────────────────────────────────
 
+    def _disconnected_locked(self) -> bool:
+        if self._loaded_from_file and not self._token_path.exists():
+            return True
+        now = disconnects(self._token_path.parent)
+        seen = self._disconnects_seen
+        return now is not None and seen is not None and now != seen
+
+    def _drop_session_locked(self) -> AuthError:
+        self._tokens = {}
+        self._user_id_cache = None
+        return AuthError("Spotify was disconnected; connect it again in Settings")
+
     def _access_token(self) -> str:
         with self._lock:
-            if self._loaded_from_file and not self._token_path.exists():
-                self._tokens = {}
-                self._user_id_cache = None
-                raise AuthError("Spotify was disconnected; connect it again in Settings")
+            if self._disconnected_locked():
+                raise self._drop_session_locked()
             if not self._tokens.get("refresh_token") and not self._tokens.get("access_token"):
                 raise AuthError("not authenticated; run `like-current-song --setup` first")
             if time.time() > self._tokens.get("expires_at", 0) - 60:
@@ -426,14 +468,16 @@ class SpotifyMusicProvider(MusicProvider):
         # leaves `scope` out keeps the stored one.
         if "scope" in fresh:
             self._tokens["scope"] = fresh["scope"]
+        if self._disconnected_locked():
+            # Disconnected while the refresh was on the wire, and maybe
+            # connected again: the file, if any, is the next session's (#340).
+            raise self._drop_session_locked()
         try:
             # Never re-creates the file: a disconnect may have deleted it while
             # the refresh was on the wire (#323), and the tokens must stay gone.
             _save_tokens(self._token_path, self._tokens, must_exist=self._loaded_from_file)
         except FileNotFoundError:
-            self._tokens = {}
-            self._user_id_cache = None
-            raise AuthError("Spotify was disconnected; connect it again in Settings") from None
+            raise self._drop_session_locked() from None
 
     def _get_currently_playing_sync(self) -> CurrentTrack | None:
         token = self._access_token()

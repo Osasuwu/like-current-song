@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Callable
 
 from like_spotify.auth import google as google_auth
+from like_spotify.extensions import spotify as _spotify
 from like_spotify.extensions.google_sheets_storage import (
     GoogleSheetsStorage,
     SpreadsheetNotFoundError,
@@ -63,6 +64,11 @@ PENDING = "pending"  # the sheet could not be reached; retried until it works
 UNKNOWN_USER = "unknown_user"  # the Spotify user id could not be learnt
 NO_SHEET = "no_sheet"  # no counter sheet configured
 NOTHING = "nothing"  # was not connected and nothing was pending
+
+#: How often, and how long apart, a file another program holds for a moment
+#: (the tray writing a refreshed token, on Windows) is tried again (#340).
+_BUSY_RETRIES = 5
+_BUSY_RETRY_PAUSE_S = 0.05
 
 #: Prefix of the Spotify keys in the followed-artist and promoted-track
 #: records (`<provider>:<id>`, see the two extensions).
@@ -105,6 +111,10 @@ def disconnect_spotify(
     # Asked before the tokens go: the rows are keyed by it.
     user_id = _lookup_user_id(cfg) if was_connected else None
     disconnected_at = clock()
+    if was_connected:
+        # Before the deletions: work already running, and a tray that would
+        # not see the token file gone after a quick reconnect, tell by it (#340).
+        _spotify.count_disconnect(_common.SPOTIFY_TOKEN_FILE.parent)
     failed = forget_local()
 
     spreadsheet_id = _spreadsheet_id(cfg)
@@ -171,10 +181,17 @@ def settle_after_disconnect(
 
 
 def _try(failed: list[str], path: Path, step: Callable[[Path], None]) -> None:
-    try:
-        step(path)
-    except OSError:
-        failed.append(str(path))
+    for attempt in range(_BUSY_RETRIES + 1):
+        try:
+            step(path)
+            return
+        except PermissionError:
+            # Windows: another process has the file open for a moment.
+            if attempt < _BUSY_RETRIES:
+                time.sleep(_BUSY_RETRY_PAUSE_S)
+        except OSError:
+            break
+    failed.append(str(path))
 
 
 def _drop_spotify_keys(path: Path) -> None:

@@ -783,19 +783,16 @@ def _run_resident_host() -> int:
         # A like in flight at the disconnect may still write its records and
         # its sheet row: stop new presses, let it finish, then delete what it
         # wrote (#323). Only Spotify's provider serves a user id this way.
+        # Work that outlives the wait is settled again at exit (#340).
         runtime.stop()
-        _housekeeping.wait_for_running_work(loop, _housekeeping.SETTLE_TIMEOUT_S)
-        provider = runtime.wiring.provider
-        if hasattr(provider, "served_user_id"):
-            try:
-                _spotify_data.settle_after_disconnect(
-                    user_id=provider.served_user_id,
-                    spreadsheet_id=getattr(runtime.wiring.storage, "spreadsheet_id", None),
-                )
-            except Exception:
-                import traceback
+        try:
+            _housekeeping.settle_after_running_work(
+                loop, runtime.wiring.provider, runtime.wiring.storage
+            )
+        except Exception:
+            import traceback
 
-                _log("settling the Spotify disconnect failed:\n" + traceback.format_exc())
+            _log("settling the Spotify disconnect failed:\n" + traceback.format_exc())
         _log("Spotify was disconnected; restarting the tray")
         restart()
 

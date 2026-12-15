@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:like_spotify_mobile_app/core/app_constants.dart';
 import 'package:like_spotify_mobile_app/data/likes/native_like_count_repository.dart';
+import 'package:like_spotify_mobile_app/data/spotify/spotify_disconnect_guard.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -204,5 +205,22 @@ void main() {
         isFalse,
       );
     });
+  });
+
+  test('a like still running at a Spotify disconnect counts nothing more '
+      '(#340)', () async {
+    answer((_) => 9);
+
+    final answers = await SpotifyDisconnectGuard.run(() async {
+      SpotifyDisconnectGuard.disconnected();
+      final track = await repo.incrementTrackLikeCount('track-1');
+      final artist =
+          await repo.incrementArtistLikeCount('artist-1', trackId: 'track-1');
+      await repo.recordLikedAt('track-1', DateTime.utc(2026, 12, 14));
+      return <int>[track, artist];
+    });
+
+    expect(calls, isEmpty);
+    expect(answers, <int>[0, 0]);
   });
 }

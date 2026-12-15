@@ -10,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/app_constants.dart';
+import '../../data/spotify/spotify_disconnect_guard.dart';
 import '../../domain/entities/app_log.dart';
 import '../../domain/entities/like_result.dart';
 import '../../domain/entities/music_provider.dart';
@@ -173,7 +174,13 @@ class AppController extends StateNotifier<AppState> {
   /// start-up. It swallows whatever goes wrong: a throw here costs the
   /// background lines and nothing else, and must not take the rest of
   /// start-up with it (an older native half has no such method at all).
-  Future<void> _persistBackgroundLogs() async {
+  ///
+  /// Lines handed over just before a Spotify disconnect are not written
+  /// after it: it deleted them on both sides (#340).
+  Future<void> _persistBackgroundLogs() =>
+      SpotifyDisconnectGuard.run(_persistDrainedLogs);
+
+  Future<void> _persistDrainedLogs() async {
     try {
       final drained = await _platformServiceRepository.drainBackgroundLogs();
       // Oldest first, as the native side hands them over.
@@ -648,7 +655,12 @@ class AppController extends StateNotifier<AppState> {
     state = state.copyWith(batteryOptimized: !ignored);
   }
 
-  Future<void> likeCurrentTrackNow() async {
+  /// A like still running when Spotify is disconnected logs nothing about
+  /// its track afterwards (#340).
+  Future<void> likeCurrentTrackNow() =>
+      SpotifyDisconnectGuard.run(_likeCurrentTrackNow);
+
+  Future<void> _likeCurrentTrackNow() async {
     try {
       state = state.copyWith(clearError: true, clearLikeResult: true, liking: true);
       final result = await _musicServiceRepository.likeCurrentTrack();

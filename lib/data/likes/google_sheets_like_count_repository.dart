@@ -5,10 +5,12 @@ import 'package:http/http.dart' as http;
 
 import '../../domain/entities/app_log.dart';
 import '../../domain/repositories/like_count_repository.dart';
+import '../spotify/spotify_disconnect_guard.dart';
 import 'counter_retention.dart';
 import 'counter_sheet_schema.dart';
 import 'like_counter_token_error.dart';
 import 'native_like_count_repository.dart';
+import 'sheet_write_leases.dart';
 import 'sheets_api_error.dart';
 
 /// A Sheets call the counter could not complete, in words a user can read.
@@ -62,6 +64,11 @@ class SheetsCallException implements Exception {
 /// counted and a refused clear counts the like locally instead. A cached row
 /// within [CounterRetention.clockMargin] of expiring is read again before it
 /// is written to: another device may have cleared it already.
+///
+/// A like still running when Spotify is disconnected writes no row once the
+/// disconnect has happened, and each write sent before it is noted with the
+/// native side while it is on the wire ([SheetWriteLeases]), so a row that
+/// lands after the deletion read the sheet is owed again (#340).
 class GoogleSheetsLikeCountRepository implements LikeCountRepository {
   GoogleSheetsLikeCountRepository({
     required this.readSpreadsheetId,
@@ -71,9 +78,11 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
     LikeCountRepository localCounts = const NativeLikeCountRepository(),
     http.Client? httpClient,
     DateTime Function()? clock,
+    SheetWriteLeases sheetWriteLeases = const NativeSheetWriteLeases(),
   })  : _local = localCounts,
         _httpClient = httpClient ?? http.Client(),
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _leases = sheetWriteLeases;
 
   /// The action type every counter line on the Logs screen carries.
   static const logActionType = 'like_count';
@@ -119,6 +128,8 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
   final LikeCountRepository _local;
 
   final http.Client _httpClient;
+
+  final SheetWriteLeases _leases;
 
   /// The time rows are stamped with and expire against; a test sets it.
   final DateTime Function() _clock;
@@ -236,6 +247,8 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
   }
 
   Future<int?> _remoteIncrement(String trackId, bool wasAlreadyLiked) async {
+    // Counted nowhere: the disconnect deleted the counters (#340).
+    if (!SpotifyDisconnectGuard.allowsWrites) return null;
     final access = await _access(
       (reason, {int? httpCode}) =>
           _reportFallback(trackId, reason, httpCode: httpCode),
@@ -274,6 +287,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
         await _update(
           spreadsheetId,
           token,
+          userId,
           '$sheetName!${CounterSheetSchema.countColumn}$row',
           <Object>[newCount],
         );
@@ -284,6 +298,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
           await _update(
             spreadsheetId,
             token,
+            userId,
             '$sheetName!${CounterSheetSchema.updatedAtColumn}$row',
             <Object>[now],
           );
@@ -296,7 +311,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
       }
 
       final newCount = wasAlreadyLiked ? 2 : 1;
-      final appendedRow = await _append(spreadsheetId, token, <Object>[
+      final appendedRow = await _append(spreadsheetId, token, userId, <Object>[
         userId,
         trackId,
         newCount,
@@ -518,7 +533,34 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
     return swept.values;
   }
 
+  /// Sends [write], a write of [userId]'s on [spreadsheetId], noted as on
+  /// the wire until it has answered; none is sent once Spotify has been
+  /// disconnected since this like began (#340).
+  Future<T> _noted<T>(
+    String spreadsheetId,
+    String userId,
+    Future<T> Function() write,
+  ) async {
+    if (!SpotifyDisconnectGuard.allowsWrites) throw const _SpotifyDisconnected();
+    final lease = await _leases.begin(userId: userId, spreadsheetId: spreadsheetId);
+    try {
+      if (!SpotifyDisconnectGuard.allowsWrites) throw const _SpotifyDisconnected();
+      return await write();
+    } finally {
+      await _leases.end(lease);
+    }
+  }
+
   Future<void> _update(
+    String spreadsheetId,
+    String token,
+    String userId,
+    String range,
+    List<Object> values,
+  ) =>
+      _noted(spreadsheetId, userId, () => _put(spreadsheetId, token, range, values));
+
+  Future<void> _put(
     String spreadsheetId,
     String token,
     String range,
@@ -541,13 +583,23 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
     }
   }
 
-  /// Appends one row to [tab] and answers the 1-based row it landed on.
+  /// Appends one row of [userId]'s to [tab] and answers the 1-based row it
+  /// landed on.
   Future<int> _append(
     String spreadsheetId,
     String token,
+    String userId,
     List<Object> row, {
     String tab = sheetName,
-  }) async {
+  }) =>
+      _noted(spreadsheetId, userId, () => _post(spreadsheetId, token, row, tab));
+
+  Future<int> _post(
+    String spreadsheetId,
+    String token,
+    List<Object> row,
+    String tab,
+  ) async {
     final response = await _httpClient
         .post(
           Uri.parse(
@@ -662,6 +714,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
           actionType: artistLogActionType,
         );
 
+    if (!SpotifyDisconnectGuard.allowsWrites) return null; // #340
     final access = await _access(report);
     if (access == null) return null;
     final (:spreadsheetId, :userId, :token) = access;
@@ -703,6 +756,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
       await _append(
         spreadsheetId,
         token,
+        userId,
         <Object>[userId, artistId, trackId, _iso(_clock())],
         tab: artistSheetName,
       );
@@ -770,4 +824,12 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
   @override
   Future<void> recordLikedAt(String trackId, DateTime at) =>
       _local.recordLikedAt(trackId, at);
+}
+
+/// Spotify was disconnected while the like that was about to write ran.
+class _SpotifyDisconnected implements Exception {
+  const _SpotifyDisconnected();
+
+  @override
+  String toString() => 'Spotify was disconnected';
 }
