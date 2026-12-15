@@ -139,7 +139,11 @@ class YouTubeMusicLiker(
         val display: String get() = if (artist.isBlank()) title else "$title — $artist"
     }
 
-    fun like(): Outcome = synchronized(LOCK) { likeLocked() }
+    fun like(): Outcome = synchronized(LOCK) {
+        // The local counters past 180 days go before this like counts on them (#328).
+        runCatching { LocalCounters.expire(prefs, System.currentTimeMillis()) }
+        likeLocked()
+    }
 
     /**
      * Adds a successful like to the shared counter and returns [outcome] with

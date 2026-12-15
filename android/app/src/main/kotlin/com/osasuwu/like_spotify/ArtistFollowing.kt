@@ -45,8 +45,9 @@ internal object ArtistFollowing {
         trackId: String,
         journal: (UndoLeg) -> Unit,
         connect: (String) -> HttpURLConnection = LikeCounter.NETWORK,
+        now: Long = System.currentTimeMillis(),
     ): LikeCounter.CountOutcome =
-        LikeCounter.recordArtistTrack(prefs, target, artistId, trackId, connect) {
+        LikeCounter.recordArtistTrack(prefs, target, artistId, trackId, connect, now) {
             journal(UndoLeg.ArtistTrackRow(artistId, target))
         }
 

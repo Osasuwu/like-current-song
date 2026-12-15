@@ -74,6 +74,8 @@ class SheetsSim:
         return FakeResponse(status_code=200, json_body={"values": list(rows)})
 
     def handle_post(self, url: str, **kw) -> FakeResponse:
+        if url.endswith("values:batchClear"):
+            return self._batch_clear(kw["json"]["ranges"])
         if url.endswith(":clear"):
             return self._clear(url)
         body = kw.get("json", {})
@@ -94,6 +96,27 @@ class SheetsSim:
         row_idx = int(a1.split(":")[0].lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
         self.sheets[sheet][row_idx - 1] = []
         return FakeResponse(status_code=200, json_body={"clearedRange": tail})
+
+    def _batch_clear(self, ranges: list[str]) -> FakeResponse:
+        """`values:batchClear` empties the cells of each `Sheet!A5:D5` range.
+
+        As the real API reads back: a cleared cell before a filled one comes
+        back as "", trailing empty cells are dropped, and a row left with
+        nothing in it reads as [].
+        """
+        for a1_range in ranges:
+            sheet, _, a1 = a1_range.partition("!")
+            first, _, last = a1.partition(":")
+            row_idx = int(first.lstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+            start = ord(first[0]) - ord("A")
+            end = ord(last[0]) - ord("A")
+            row = list(self.sheets[sheet][row_idx - 1])
+            for col in range(start, min(end, len(row) - 1) + 1):
+                row[col] = ""
+            while row and row[-1] == "":
+                row.pop()
+            self.sheets[sheet][row_idx - 1] = row
+        return FakeResponse(status_code=200, json_body={"clearedRanges": ranges})
 
     def handle_put(self, url: str, **kw) -> FakeResponse:
         tail = url.rsplit("/values/", 1)[-1]

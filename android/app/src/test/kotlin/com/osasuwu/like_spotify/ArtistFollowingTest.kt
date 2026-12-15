@@ -51,6 +51,9 @@ class ArtistFollowingTest {
 
     private val target = LikeCounter.Target("sheet-1", "me")
 
+    // 2026-01-05: the tally row below is within 180 days of it (#327).
+    private val now = 1_767_571_200_000L
+
     private val artistTab = """
         {"values":[
           ["user_id","artist_id","track_id","created_at"],
@@ -67,7 +70,7 @@ class ArtistFollowingTest {
         val sheet = sheet(appendStatus = 200)
 
         val outcome = ArtistFollowing.sheetTrackCount(
-            FakeSheet.signedInPrefs(), target, "artist-a", "t2", { legs += it }, sheet::open,
+            FakeSheet.signedInPrefs(), target, "artist-a", "t2", { legs += it }, sheet::open, now,
         )
 
         assertEquals(2, outcome.count)
@@ -80,7 +83,7 @@ class ArtistFollowingTest {
         val sheet = sheet(appendStatus = 200)
 
         val outcome = ArtistFollowing.sheetTrackCount(
-            FakeSheet.signedInPrefs(), target, "artist-a", "t1", { legs += it }, sheet::open,
+            FakeSheet.signedInPrefs(), target, "artist-a", "t1", { legs += it }, sheet::open, now,
         )
 
         assertEquals(1, outcome.count)
@@ -93,7 +96,7 @@ class ArtistFollowingTest {
         val sheet = sheet(appendStatus = 500)
 
         val outcome = ArtistFollowing.sheetTrackCount(
-            FakeSheet.signedInPrefs(), target, "artist-a", "t2", { legs += it }, sheet::open,
+            FakeSheet.signedInPrefs(), target, "artist-a", "t2", { legs += it }, sheet::open, now,
         )
 
         assertEquals(500, outcome.httpCode)
