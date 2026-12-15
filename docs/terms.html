@@ -8,12 +8,17 @@
 <link rel="canonical" href="https://osasuwu.github.io/like-current-song/terms.html">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<!-- The apps compare this with the version they store when you accept the
+     terms: AppConstants.termsVersion on Android, TERMS_VERSION in
+     like_spotify/hosts/_common.py on desktop. Change all three together;
+     tests/test_terms_version_parity.py checks that they agree. -->
+<meta name="terms-version" content="2026-12-14">
 </head>
 <body>
 
 <header>
   <h1>Terms of Service</h1>
-  <p class="meta">Like Current Song · effective 20 September 2026</p>
+  <p class="meta">Like Current Song · version 2026-12-14 · effective 14 December 2026</p>
 </header>
 
 <nav>
@@ -35,7 +40,16 @@
   licence governs.
 </p>
 
-<h2>2. No service is being sold to you</h2>
+<h2>2. Accepting these terms</h2>
+
+<p>
+  The app asks you to accept these terms before you sign in to Spotify with it, on
+  Android and in the desktop setup. If you do not accept them, do not sign in and do
+  not use the app with Spotify. The app remembers which version you accepted, and
+  asks again the next time you sign in after the version above has changed.
+</p>
+
+<h2>3. No service is being sold to you</h2>
 
 <p>
   There is no account to create, nothing to pay for, and no server operated by this
@@ -43,7 +57,7 @@
   music-service account using API credentials you register yourself.
 </p>
 
-<h2>3. Your responsibilities</h2>
+<h2>4. Your responsibilities</h2>
 
 <ul>
   <li>Use the app only with accounts you own or are authorised to use.</li>
@@ -56,7 +70,7 @@
       connected service prohibits.</li>
 </ul>
 
-<h2>4. Third-party services</h2>
+<h2>5. Third-party services</h2>
 
 <p>
   The app talks to Spotify and to YouTube API Services. Those services are operated by
@@ -69,7 +83,37 @@
   <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
 </p>
 
-<h2>5. No warranty</h2>
+<h2>6. Spotify</h2>
+
+<p>
+  Spotify requires every app built on its developer platform to pass the following
+  terms on to its users. They apply to your use of the Spotify Platform, the Spotify
+  Service and Spotify Content through this app.
+</p>
+
+<ul>
+  <li><strong>No promises on Spotify's behalf.</strong> This project makes no
+      warranties or representations on behalf of Spotify, and expressly disclaims all
+      implied warranties with respect to the Spotify Platform, the Spotify Service and
+      Spotify Content, including the implied warranties of merchantability, fitness for
+      a particular purpose and non-infringement.</li>
+  <li><strong>No modification or derivative works.</strong> You may not modify, or
+      create derivative works based on, the Spotify Platform, the Spotify Service or
+      Spotify Content. The MIT licence lets you change this app's own source code; it
+      gives you no rights in anything of Spotify's.</li>
+  <li><strong>No reverse engineering.</strong> You may not decompile,
+      reverse-engineer, disassemble or otherwise reduce the Spotify Platform, the
+      Spotify Service or Spotify Content to source code or any other human-perceivable
+      form, to the full extent allowed by law.</li>
+  <li><strong>Who is responsible.</strong> The authors of Like Current Song, not
+      Spotify, are responsible for this app. Spotify and other third parties have no
+      liability to you for it or for your use of it.</li>
+  <li><strong>Spotify can enforce these terms.</strong> Spotify AB is a third-party
+      beneficiary of these terms and is entitled to enforce them directly against
+      you.</li>
+</ul>
+
+<h2>7. No warranty</h2>
 
 <p>
   The software is provided "as is", without warranty of any kind, express or implied,
@@ -78,7 +122,7 @@
   song, or stop working entirely when a music service changes its API.
 </p>
 
-<h2>6. Limitation of liability</h2>
+<h2>8. Limitation of liability</h2>
 
 <p>
   To the fullest extent permitted by law, the authors and copyright holders are not
@@ -87,16 +131,17 @@
   your music-service account.
 </p>
 
-<h2>7. Changes</h2>
+<h2>9. Changes</h2>
 
 <p>
   These terms may be updated. The current version is always the one on this page, with
-  its effective date, and every change is visible in the project's
+  its version and effective date. A new version is accepted the same way as the first
+  one (section 2). Every change is visible in the project's
   <a href="https://github.com/Osasuwu/like-current-song/commits/main/docs/terms.html">commit
   history</a>.
 </p>
 
-<h2>8. Contact</h2>
+<h2>10. Contact</h2>
 
 <p>
   Open an issue at

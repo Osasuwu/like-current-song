@@ -186,6 +186,7 @@ def _setup_spotify(cfg: dict, *, reauth: bool) -> None:
         print("  ✓ Spotify tokens already saved — skipping browser auth")
         print("    (use --reauth to force a re-login)")
         return
+    _accept_terms(cfg)
     print("  Opening browser for Spotify authorization (PKCE)…")
     # Only what the config already switches on (#322); a feature switched
     # on in a later step is granted by `_setup_spotify_grant` at the end.
@@ -202,20 +203,69 @@ def _setup_spotify_grant(cfg: dict) -> dict:
     Shares the Settings window's Save path: the feature is saved off while
     the page is open, switched on when Spotify grants it, and left off with
     the reason printed when it does not. Returns the config to save.
+
+    The consent page is a Spotify sign-in, so it waits for the end-user
+    terms (#324) like the first one: asked here only when the current
+    version is not accepted yet (a sign-in from before #324, or terms that
+    changed). Declining keeps the feature off and finishes the setup;
+    liking itself keeps working on the sign-in it has.
     """
     baseline = settings_model.settings_from_config(cfg)
-    if not settings_services.spotify_grant_needed(baseline):
+    missing = settings_services.spotify_grant_needed(baseline)
+    if not missing:
         return cfg
     print("\nSpotify permissions")
+    if not _ask_terms(cfg):
+        held = settings_model.switch_off(baseline, missing)
+        print(
+            "  ✗ "
+            + settings_services.grant_needs_terms_message(
+                missing, "Run --setup again and accept them to switch it on."
+            )
+        )
+        return settings_model.apply_settings(cfg, held, baseline)
 
     def save(s: settings_model.Settings) -> None:
         _common.save_config(settings_model.apply_settings(cfg, s, baseline))
 
     final, declined = settings_services.save_with_spotify_grant(
-        baseline, save, announce=lambda message: print(f"  {message}")
+        baseline, save, announce=lambda message: print(f"  {message}"), accept_terms=True
     )
     print(f"  ✗ {declined}" if declined else "  ✓ Granted.")
     return settings_model.apply_settings(cfg, final, baseline)
+
+
+def _ask_terms(cfg: dict) -> bool:
+    """Whether the current end-user terms are accepted (#324), asking when
+    they are not yet. A yes is recorded in `cfg` and saved straight away, so
+    the record exists before the browser opens. Asked once per terms
+    version: an acceptance of the current one is not asked again, an older
+    one is."""
+    if _common.terms_accepted(cfg):
+        return True
+    print(
+        "  Before signing in to Spotify, read the Terms of Service:\n"
+        f"  {_common.TERMS_URL}\n"
+        "  They include terms Spotify requires every app on its platform to\n"
+        "  pass on to its users."
+    )
+    if not _prompt_yes_no("  Do you accept the Terms of Service?", default=False):
+        return False
+    _common.record_terms_acceptance(cfg)
+    _common.save_config(cfg)
+    return True
+
+
+def _accept_terms(cfg: dict) -> None:
+    """The end-user terms, accepted before the Spotify sign-in (#324).
+
+    Spotify Developer Terms V.11. Declining stops the setup: without a
+    Spotify sign-in nothing can be liked.
+    """
+    if not _ask_terms(cfg):
+        raise _SetupAbort(
+            "the Terms of Service must be accepted before signing in to Spotify"
+        )
 
 
 STORAGE_CHOICES = ["sheets", "none"]

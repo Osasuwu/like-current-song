@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:like_spotify_mobile_app/core/app_constants.dart';
 import 'package:like_spotify_mobile_app/domain/entities/device_sign_in.dart';
 import 'package:like_spotify_mobile_app/domain/entities/music_provider.dart';
 import 'package:like_spotify_mobile_app/domain/entities/music_routing.dart';
@@ -319,6 +320,68 @@ void main() {
       tester.widget<FilledButton>(connect).onPressed,
       isNotNull,
       reason: 'saving the client ID should arm Connect without a restart',
+    );
+  });
+
+  testWidgets('Connect stays off until the terms are accepted (#324)',
+      (tester) async {
+    final harness = AppControllerHarness()..acceptedTermsVersion = null;
+    await pumpScreen(tester, harness);
+
+    final connect = find.widgetWithText(FilledButton, 'Connect Spotify');
+    expect(
+      tester.widget<FilledButton>(connect).onPressed,
+      isNull,
+      reason: 'Spotify Developer Terms V.11: accepted before sign-in',
+    );
+    final accept = find.byType(CheckboxListTile);
+    expect(accept, findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(accept).value, isFalse);
+
+    await tester.tap(accept);
+    await tester.pumpAndSettle();
+
+    verify(
+      () => harness.settings.saveAcceptedTermsVersion(AppConstants.termsVersion),
+    ).called(1);
+    expect(
+      tester.widget<FilledButton>(connect).onPressed,
+      isNotNull,
+      reason: 'accepting should arm Connect without a restart',
+    );
+  });
+
+  testWidgets('a terms version accepted before a change asks again',
+      (tester) async {
+    final harness = AppControllerHarness()..acceptedTermsVersion = '2020-01-01';
+    await pumpScreen(tester, harness);
+
+    final connect = find.widgetWithText(FilledButton, 'Connect Spotify');
+    expect(tester.widget<FilledButton>(connect).onPressed, isNull);
+    expect(find.byType(CheckboxListTile), findsOneWidget);
+  });
+
+  testWidgets('the terms are one tap away, before and after accepting',
+      (tester) async {
+    final launched = captureLaunchedUrls();
+    await pumpScreen(tester, AppControllerHarness()..acceptedTermsVersion = null);
+
+    await tester.tap(find.text('Read the terms'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+
+    // Accepted: the box is gone, the link stays.
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await tester.tap(find.text('Read the terms'));
+    await tester.pumpAndSettle();
+
+    expect(
+      launched,
+      <String>[
+        'https://osasuwu.github.io/like-current-song/terms.html',
+        'https://osasuwu.github.io/like-current-song/terms.html',
+      ],
     );
   });
 

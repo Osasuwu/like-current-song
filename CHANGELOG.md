@@ -13,6 +13,23 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+### Added
+
+- **Android and desktop: you accept the Terms of Service before signing in
+  to Spotify (#324).** Spotify's developer terms require every app on its
+  platform to have its users accept an end-user agreement with a few terms
+  of Spotify's own, including Spotify's right to enforce it directly. The
+  [Terms of Service](https://osasuwu.github.io/like-current-song/terms.html)
+  now carry those terms and a version. On Android, *Connected services*
+  shows the terms and an acceptance box, and *Connect Spotify* stays off
+  until it is ticked. On desktop, `--setup` asks before it opens the
+  browser, and the Settings window has the same box next to the Spotify
+  client ID. The app remembers which version you accepted and asks again
+  at your next Spotify sign-in after the terms change. If you are already
+  signed in, nothing changes until you next sign in to Spotify; switching
+  on a feature that needs a new Spotify permission (#322) is such a
+  sign-in, and the feature stays off until the terms are accepted.
+
 ### Changed
 
 - Desktop: like counts in the Google Sheet now expire 180 days after a

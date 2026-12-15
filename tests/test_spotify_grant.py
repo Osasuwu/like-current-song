@@ -43,7 +43,15 @@ def tmp_paths(tmp_path, monkeypatch) -> Iterator[Path]:
     monkeypatch.setattr(_common, "SPOTIFY_TOKEN_FILE", tmp_path / "spotify_token.json")
     monkeypatch.setattr(_common, "GOOGLE_TOKEN_FILE", tmp_path / "google_token.json")
     monkeypatch.setattr(_common, "YOUTUBE_TOKEN_FILE", tmp_path / "youtube_token.json")
+    # A user who accepted the current end-user terms (#324): a grant is a
+    # Spotify sign-in and waits for them. The tests without them remove this.
+    _common.save_config({"terms": {"accepted_version": _common.TERMS_VERSION}})
     yield tmp_path
+
+
+def _without_terms() -> None:
+    """A sign-in from before #324: nothing records the terms."""
+    _common.CONFIG_FILE.unlink()
 
 
 def _sign_in(scope: str | None) -> None:
@@ -238,6 +246,68 @@ def test_connect_asks_for_the_features_the_window_shows(tmp_paths, monkeypatch) 
     assert asked == [frozenset({"playlists"})]
 
 
+# ── A grant is a Spotify sign-in: the terms gate holds it (#324) ──────
+
+
+def test_a_grant_before_the_terms_are_accepted_opens_no_consent_page(
+    tmp_paths, monkeypatch
+) -> None:
+    """A sign-in from before #324 switching a feature on: the feature stays
+    off and Spotify is not asked, until the terms are accepted."""
+    _without_terms()
+    _sign_in(LIKE_ONLY)
+    asked = _fake_spotify(monkeypatch)
+    saved, save = _recorder()
+
+    final, message = services.save_with_spotify_grant(FOLLOW_ON, save)
+
+    assert asked == []
+    assert saved == [replace(FOLLOW_ON, follow_enabled=False)]
+    assert final == replace(FOLLOW_ON, follow_enabled=False)
+    assert message == (
+        "Follow artist stays off: switching it on needs a new Spotify sign-in, and "
+        "the Terms of Service have to be accepted first. Tick “I have read and "
+        "accept the Terms of Service” under Spotify, then save again."
+    )
+    assert "terms" not in _common.load_config()
+
+
+def test_a_ticked_terms_box_lets_the_grant_through_and_records_the_acceptance(
+    tmp_paths, monkeypatch
+) -> None:
+    _without_terms()
+    _sign_in(LIKE_ONLY)
+    on_disk_at_authorize: list[dict] = []
+    asked = _fake_spotify(monkeypatch)
+    real = SpotifyMusicProvider.authorize
+
+    def recording(self, features=()) -> None:
+        on_disk_at_authorize.append(_common.load_config())
+        real(self, features)
+
+    monkeypatch.setattr(SpotifyMusicProvider, "authorize", recording)
+    saved, save = _recorder()
+
+    final, message = services.save_with_spotify_grant(FOLLOW_ON, save, accept_terms=True)
+
+    assert asked == [frozenset({"follow_artist"})]
+    assert final == FOLLOW_ON and message is None
+    # Recorded before the browser opened, as Connect does.
+    assert on_disk_at_authorize[0]["terms"]["accepted_version"] == _common.TERMS_VERSION
+
+
+def test_an_older_terms_version_holds_the_grant_too(tmp_paths, monkeypatch) -> None:
+    _common.save_config({"terms": {"accepted_version": "2020-01-01"}})
+    _sign_in(LIKE_ONLY)
+    asked = _fake_spotify(monkeypatch)
+    saved, save = _recorder()
+
+    final, message = services.save_with_spotify_grant(FOLLOW_ON, save)
+
+    assert asked == [] and final.follow_enabled is False
+    assert message is not None and "Terms of Service" in message
+
+
 # ── --setup ───────────────────────────────────────────────────────────
 
 
@@ -298,6 +368,7 @@ def test_setup_first_sign_in_asks_for_what_the_config_already_switches_on(
         {
             "spotify": {"client_id": "cid"},
             "like": {"destination": "playlist", "playlist_name": "Mine"},
+            "terms": {"accepted_version": _common.TERMS_VERSION},
         }
     )
     asked = _fake_spotify(monkeypatch)
@@ -307,3 +378,39 @@ def test_setup_first_sign_in_asks_for_what_the_config_already_switches_on(
 
     # One sign-in, already covering the playlist the config likes into.
     assert asked == [frozenset({"playlists"})]
+
+
+def test_setup_asks_the_terms_before_a_grant_when_they_were_never_accepted(
+    tmp_paths, monkeypatch
+) -> None:
+    """Tokens from before #324 skip the first sign-in, so the terms come up
+    at the grant, once; the terms already accepted are not asked again (the
+    scripted answers in the tests above have no terms answer)."""
+    _without_terms()
+    _sign_in(LIKE_ONLY)
+    asked = _fake_spotify(monkeypatch)
+    _answers(monkeypatch, [*SETUP_TO_A_PLAYLIST, "y"])
+
+    assert _setup.do_setup() == 0
+
+    assert asked == [frozenset({"playlists"})]
+    cfg = _common.load_config()
+    assert cfg["terms"]["accepted_version"] == _common.TERMS_VERSION
+    assert cfg["like"] == {"destination": "playlist", "playlist_name": "Mine"}
+
+
+def test_setup_declining_the_terms_at_the_grant_keeps_the_feature_off(
+    tmp_paths, monkeypatch, capsys
+) -> None:
+    _without_terms()
+    _sign_in(LIKE_ONLY)
+    asked = _fake_spotify(monkeypatch)
+    _answers(monkeypatch, [*SETUP_TO_A_PLAYLIST, "n"])
+
+    assert _setup.do_setup() == 0
+
+    assert asked == []
+    cfg = _common.load_config()
+    assert cfg["like"]["destination"] == "native"
+    assert "terms" not in cfg
+    assert "Playlist actions stays off: switching it on needs" in capsys.readouterr().out

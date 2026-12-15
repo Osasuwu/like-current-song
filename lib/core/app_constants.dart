@@ -10,6 +10,17 @@ class AppConstants {
   /// dashboard.
   static const spotifyRedirectUri = 'likespotify://auth-callback';
 
+  /// The end-user terms (`docs/terms.html`), shown and accepted before the
+  /// first Spotify sign-in (#324, Spotify Developer Terms V.11).
+  static const termsUrl =
+      'https://osasuwu.github.io/like-current-song/terms.html';
+
+  /// The terms version this build asks the user to accept. It is the
+  /// `terms-version` meta of `docs/terms.html`, and the desktop's
+  /// `TERMS_VERSION`; `tests/test_terms_version_parity.py` keeps the three
+  /// equal. A stored acceptance of any other version asks again.
+  static const termsVersion = '2026-12-14';
+
   static const defaultPattern = 'pause,play';
   static const defaultWindowMs = 1000;
 

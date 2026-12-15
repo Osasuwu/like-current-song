@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:like_spotify_mobile_app/core/app_constants.dart';
 import 'package:like_spotify_mobile_app/domain/entities/rule_config.dart';
 import 'package:like_spotify_mobile_app/domain/entities/spotify_feature.dart';
 import 'package:like_spotify_mobile_app/presentation/state/app_controller.dart';
@@ -31,8 +32,12 @@ void main() {
     await links.close();
   });
 
-  Future<void> start() async {
-    harness = AppControllerHarness();
+  /// [acceptedTerms]: the end-user terms version on record (#324); the
+  /// current one unless a test says otherwise.
+  Future<void> start({
+    String? acceptedTerms = AppConstants.termsVersion,
+  }) async {
+    harness = AppControllerHarness()..acceptedTermsVersion = acceptedTerms;
     links = StreamController<Uri>.broadcast();
     when(() => harness.appLinks.uriLinkStream).thenAnswer((_) => links.stream);
     when(() => harness.ytmusic.handleAuthCallback(any()))
@@ -172,5 +177,45 @@ void main() {
     expect(savedRules(), hasLength(1));
     expect(controller.state.ruleConfig.followArtistEnabled, isFalse);
     expect(controller.state.lastError, startsWith('Follow artist stays off'));
+  });
+
+  // #324: the re-authorization is a Spotify sign-in, so it waits for the
+  // end-user terms like Connect does.
+  test('a sign-in from before the terms waits for them: no consent page',
+      () async {
+    await start(acceptedTerms: null);
+    spotifyLacks({SpotifyFeature.followArtist});
+
+    await controller.saveRuleConfig(followOn);
+
+    verifyNever(() => harness.spotify.requestGrant(any()));
+    expect(savedRules().single.followArtistEnabled, isFalse);
+    expect(controller.state.ruleConfig.followArtistEnabled, isFalse);
+    final error = controller.state.lastError!;
+    expect(error, startsWith('Follow artist stays off'));
+    expect(error, contains('Terms of Service'));
+  });
+
+  test('an older accepted terms version holds the consent page too', () async {
+    await start(acceptedTerms: '2020-01-01');
+    spotifyLacks({SpotifyFeature.followArtist});
+
+    await controller.saveRuleConfig(followOn);
+
+    verifyNever(() => harness.spotify.requestGrant(any()));
+    expect(controller.state.ruleConfig.followArtistEnabled, isFalse);
+  });
+
+  test('once the terms are accepted the consent page opens, terms not re-asked',
+      () async {
+    await start(acceptedTerms: null);
+    spotifyLacks({SpotifyFeature.followArtist});
+    await controller.acceptTerms();
+    clearInteractions(harness.settings);
+
+    await controller.saveRuleConfig(followOn);
+
+    verify(() => harness.spotify.requestGrant(any())).called(1);
+    verifyNever(() => harness.settings.saveAcceptedTermsVersion(any()));
   });
 }

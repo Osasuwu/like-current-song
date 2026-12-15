@@ -39,4 +39,11 @@ abstract class SettingsRepository {
   /// Spotify likes, the promoted-track set, and the log, whose lines carry
   /// track ids and names. YouTube Music's queued likes stay.
   Future<void> forgetSpotifyData();
+
+  /// The version of the end-user terms (`docs/terms.html`) the user accepted
+  /// before signing in to Spotify, or null when none was (#324).
+  Future<String?> loadAcceptedTermsVersion();
+
+  /// Records that [version] of the terms was accepted, and when.
+  Future<void> saveAcceptedTermsVersion(String version);
 }
