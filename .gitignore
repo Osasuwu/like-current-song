@@ -51,6 +51,10 @@ app.*.map.json
 # Secrets
 .env
 
+# Debug logs from a device or a run hold real Spotify IDs; they never go into
+# git, where the AI reviewer would read them (Spotify Terms IV.4, #325)
+logs/
+
 # Python / PyInstaller (like_spotify desktop package)
 __pycache__/
 *.egg-info/

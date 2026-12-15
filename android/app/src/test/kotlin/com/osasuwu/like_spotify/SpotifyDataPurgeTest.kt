@@ -28,6 +28,11 @@ class SpotifyDataPurgeTest {
         values[AppConstants.KEY_TRACK_LAST_LIKED_AT] = """{"sp-track":10,"ytmusic:yt-track":20}"""
         values[AppConstants.KEY_ARTIST_LIKED_TRACKS] =
             """{"sp-artist":["sp-track"],"ytmusic:yt-artist":["ytmusic:yt-track"]}"""
+        // The dates #328 keeps beside the counters, keyed by the same ids.
+        values[AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT] = """{"sp-track":11,"ytmusic:yt-track":21}"""
+        values[AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT] = """{"sp-artist":12,"ytmusic:yt-artist":22}"""
+        values[AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT] =
+            """{"sp-artist":{"sp-track":13},"ytmusic:yt-artist":{"ytmusic:yt-track":23}}"""
         values[AppConstants.KEY_FOLLOWED_ARTISTS] = """["sp-artist","ytmusic:yt-artist"]"""
         values[AppConstants.KEY_PROMOTED_TRACKS] = """["sp-track","ytmusic:yt-track"]"""
         values[AppConstants.KEY_UNDO_JOURNAL] = """[{"id":"p1","trackId":"sp-track"}]"""
@@ -51,6 +56,18 @@ class SpotifyDataPurgeTest {
         assertEquals(
             """{"ytmusic:yt-artist":["ytmusic:yt-track"]}""",
             prefs.values[AppConstants.KEY_ARTIST_LIKED_TRACKS],
+        )
+        assertEquals(
+            """{"ytmusic:yt-track":21}""",
+            prefs.values[AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT],
+        )
+        assertEquals(
+            """{"ytmusic:yt-artist":22}""",
+            prefs.values[AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT],
+        )
+        assertEquals(
+            """{"ytmusic:yt-artist":{"ytmusic:yt-track":23}}""",
+            prefs.values[AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT],
         )
         assertEquals("""["ytmusic:yt-artist"]""", prefs.values[AppConstants.KEY_FOLLOWED_ARTISTS])
         assertEquals("""["ytmusic:yt-track"]""", prefs.values[AppConstants.KEY_PROMOTED_TRACKS])
@@ -77,7 +94,8 @@ class SpotifyDataPurgeTest {
 
         assertTrue(pending)
         assertEquals(
-            listOf(SpotifyDataPurge.Pending("spotify-user", disconnectedAt)),
+            // The sheet is the one the rows were on at the disconnect.
+            listOf(SpotifyDataPurge.Pending("spotify-user", disconnectedAt, "sheet-1")),
             SpotifyDataPurge.pending(prefs),
         )
     }
@@ -110,7 +128,99 @@ class SpotifyDataPurgeTest {
         SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = "second", nowMillis = 2L)
 
         assertEquals(
-            listOf(SpotifyDataPurge.Pending("first", 1L), SpotifyDataPurge.Pending("second", 2L)),
+            listOf(
+                SpotifyDataPurge.Pending("first", 1L, "sheet-1"),
+                SpotifyDataPurge.Pending("second", 2L, "sheet-1"),
+            ),
+            SpotifyDataPurge.pending(prefs),
+        )
+    }
+
+    @Test
+    fun `a blank sheet setting is no sheet, so nothing is owed on one`() {
+        val blank = usedPrefs().apply { values[AppConstants.KEY_COUNTER_SPREADSHEET_ID] = "  " }
+
+        assertFalse(SpotifyDataPurge.forgetLocal(blank, spotifyUserId = null, nowMillis = disconnectedAt))
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(blank))
+    }
+
+    @Test
+    fun `each disconnect is counted`() {
+        val prefs = usedPrefs()
+        val before = SpotifyDataPurge.disconnects(prefs)
+
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = 1L)
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = 2L)
+
+        assertEquals(before + 2, SpotifyDataPurge.disconnects(prefs))
+    }
+
+    // ---- A like job already running at the disconnect -------------------
+
+    @Test
+    fun `a write a running job makes after the disconnect is dropped`() {
+        val prefs = usedPrefs()
+        val job = SpotifyDataPurge.guarded(prefs, SpotifyDataPurge.disconnects(prefs))
+
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+        // What a like in flight still does: refresh its token, cache the user
+        // id, count the like, by apply and by commit.
+        job.edit()
+            .putString(AppConstants.KEY_SPOTIFY_ACCESS_TOKEN, "refreshed-access")
+            .putString(AppConstants.KEY_SPOTIFY_REFRESH_TOKEN, "refreshed-refresh")
+            .apply()
+        val committed = job.edit().putString(AppConstants.KEY_SPOTIFY_USER_ID, "spotify-user").commit()
+        LocalCounters.increment(job, LocalCounters.Kind.TRACK, "sp-track")
+        LocalCounters.recordArtistTrack(job, "sp-artist", "sp-track")
+
+        assertFalse(committed)
+        assertFalse(prefs.values.containsKey(AppConstants.KEY_SPOTIFY_ACCESS_TOKEN))
+        assertFalse(prefs.values.containsKey(AppConstants.KEY_SPOTIFY_REFRESH_TOKEN))
+        assertFalse(prefs.values.containsKey(AppConstants.KEY_SPOTIFY_USER_ID))
+        assertEquals("""{"ytmusic:yt-track":2}""", prefs.values[AppConstants.KEY_TRACK_LIKE_COUNTS])
+        assertEquals(
+            """{"ytmusic:yt-artist":["ytmusic:yt-track"]}""",
+            prefs.values[AppConstants.KEY_ARTIST_LIKED_TRACKS],
+        )
+    }
+
+    @Test
+    fun `a job's writes before any disconnect go through`() {
+        val prefs = usedPrefs()
+        val job = SpotifyDataPurge.guarded(prefs, SpotifyDataPurge.disconnects(prefs))
+
+        job.edit().putString(AppConstants.KEY_SPOTIFY_ACCESS_TOKEN, "refreshed-access").apply()
+        val committed = job.edit().remove(AppConstants.KEY_PLAYLIST_CACHE).commit()
+
+        assertTrue(committed)
+        assertEquals("refreshed-access", prefs.values[AppConstants.KEY_SPOTIFY_ACCESS_TOKEN])
+        assertFalse(prefs.values.containsKey(AppConstants.KEY_PLAYLIST_CACHE))
+    }
+
+    @Test
+    fun `a job that began after the disconnect writes as usual`() {
+        val prefs = usedPrefs()
+        SpotifyDataPurge.forgetLocal(prefs, spotifyUserId = null, nowMillis = disconnectedAt)
+        // The user connected again: a like from then on is new data.
+        val job = SpotifyDataPurge.guarded(prefs, SpotifyDataPurge.disconnects(prefs))
+
+        job.edit().putString(AppConstants.KEY_SPOTIFY_USER_ID, "spotify-user").apply()
+
+        assertEquals("spotify-user", prefs.values[AppConstants.KEY_SPOTIFY_USER_ID])
+    }
+
+    @Test
+    fun `a running job's sheet rows are owed again, on the sheet it wrote to`() {
+        val prefs = pendingPrefs()
+        val later = disconnectedAt + 30_000L
+
+        SpotifyDataPurge.owe(prefs, userId = "spotify-user", spreadsheetId = "sheet-1", nowMillis = later)
+
+        assertEquals(
+            listOf(
+                SpotifyDataPurge.Pending("spotify-user", disconnectedAt, "sheet-1"),
+                SpotifyDataPurge.Pending("spotify-user", later, "sheet-1"),
+            ),
             SpotifyDataPurge.pending(prefs),
         )
     }
@@ -239,6 +349,75 @@ class SpotifyDataPurgeTest {
 
         assertTrue(SpotifyDataPurge.runPending(prefs, connect = sheet::open))
         assertTrue(sheet.requests.none { it.method == "POST" })
+    }
+
+    /** A sheet API that knows only [sheetId]; any other spreadsheet is not found. */
+    private fun answering(sheetId: String) = FakeSheet { method, url ->
+        when {
+            !url.contains("/spreadsheets/$sheetId/") -> FakeSheet.Reply(404)
+            method == "GET" && url.endsWith("/values/Likes") -> FakeSheet.Reply(200, likesTab)
+            method == "GET" && url.endsWith("/values/ArtistTracks") -> FakeSheet.Reply(200, artistTab)
+            else -> FakeSheet.Reply(200, "{}")
+        }
+    }
+
+    @Test
+    fun `a sheet changed after the disconnect does not move the deletion`() {
+        val prefs = pendingPrefs().apply { values[AppConstants.KEY_COUNTER_SPREADSHEET_ID] = "sheet-2" }
+        val sheet = answering("sheet-1")
+
+        assertTrue(SpotifyDataPurge.runPending(prefs, connect = sheet::open))
+        assertTrue(sheet.requests.isNotEmpty())
+        assertTrue(sheet.requests.all { it.url.contains("/spreadsheets/sheet-1/") })
+        assertTrue(sheet.requests.any { it.method == "POST" })
+    }
+
+    @Test
+    fun `a sheet removed from the settings after the disconnect still has the rows cleared`() {
+        val prefs = pendingPrefs().apply { values.remove(AppConstants.KEY_COUNTER_SPREADSHEET_ID) }
+        val sheet = answering("sheet-1")
+
+        assertTrue(SpotifyDataPurge.runPending(prefs, connect = sheet::open))
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(prefs))
+        assertEquals(
+            "https://sheets.googleapis.com/v4/spreadsheets/sheet-1/values:batchClear",
+            sheet.requests.last().url,
+        )
+    }
+
+    @Test
+    fun `a sheet that is gone took the rows with it, so nothing stays pending`() {
+        val prefs = pendingPrefs()
+        val sheet = FakeSheet { _, _ -> FakeSheet.Reply(404) }
+
+        assertTrue(SpotifyDataPurge.runPending(prefs, connect = sheet::open))
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(prefs))
+        assertTrue(sheet.requests.none { it.method == "POST" })
+    }
+
+    @Test
+    fun `an entry that names no sheet goes to the configured one`() {
+        val prefs = usedPrefs().apply {
+            values[SpotifyDataPurge.KEY_PENDING] = """[{"userId":"spotify-user","at":$disconnectedAt}]"""
+        }
+        val sheet = answering("sheet-1")
+
+        assertTrue(SpotifyDataPurge.runPending(prefs, connect = sheet::open))
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(prefs))
+        assertTrue(sheet.requests.any { it.method == "POST" })
+    }
+
+    @Test
+    fun `an entry that names no sheet, with none configured, has nothing to clear`() {
+        val prefs = usedPrefs().apply {
+            values.remove(AppConstants.KEY_COUNTER_SPREADSHEET_ID)
+            values[SpotifyDataPurge.KEY_PENDING] = """[{"userId":"spotify-user","at":$disconnectedAt}]"""
+        }
+        val sheet = FakeSheet { _, _ -> FakeSheet.Reply(500) }
+
+        assertTrue(SpotifyDataPurge.runPending(prefs, connect = sheet::open))
+        assertEquals(emptyList<SpotifyDataPurge.Pending>(), SpotifyDataPurge.pending(prefs))
+        assertNull(sheet.requests.firstOrNull())
     }
 
     @Test

@@ -201,6 +201,25 @@ Requires a Spotify Developer App:
    that has never been written; whatever the UI saved wins afterwards
    (`_seedCompileTimeCredentials` in `lib/main.dart`).
 
+## Real Spotify data stays out of AI tools
+
+Spotify Developer Terms IV.4 (from 2027-01-07): an AI tool may receive Spotify's
+documentation, sample material and API definitions, nothing else of Spotify's.
+This session and the CI reviewer are AI tools, so:
+
+- Never read or ask for real Spotify user data: track, artist, playlist or user
+  IDs from a real account, tokens, the counter sheet's contents,
+  `~/.like_spotify/`, `logs/`, logcat or other device logs. The CI reviewer
+  reads issues, PRs and commits, so none of it goes there either.
+- Tests, fixtures and docs use synthetic IDs that are visibly made up
+  (`trk-42`, `SyntheticTrackId000001`), never one copied from a real response,
+  not even a public catalogue track.
+- Debugging from a device: the owner replaces IDs and tokens with synthetic
+  ones before a log or response reaches a session, an issue or a test.
+- The tools in use and their data settings are listed in
+  [`docs/reference/ai-tools.md`](docs/reference/ai-tools.md), the IV.4.3
+  disclosure. A new AI tool is added there in the PR that brings it in.
+
 ## OSS conventions
 
 Public repo — outside contributors are a real audience:

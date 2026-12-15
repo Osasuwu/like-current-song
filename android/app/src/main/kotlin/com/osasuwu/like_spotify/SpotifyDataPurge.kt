@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
  * What a Spotify disconnect deletes (#323). The Spotify Developer Terms in
  * force from 2027-01-07 (V.8, Policy I.1.2) say that once a user disconnects,
  * their Spotify personal data is deleted within five days, wherever it lives,
- * and so on the counter sheet the user owns as well.
+ * and so on the counter sheet the user owns as well. The desktop half
+ * clears the same rows from its own disconnect (#339).
  *
  * [forgetLocal] deletes, at once, every record on this device that holds a
  * Spotify id: the counters, the artist-track set, the followed-artist and
@@ -38,11 +39,20 @@ import java.util.concurrent.TimeUnit
  * A sheet row is cleared, not deleted, by the convention of #321: every cell
  * left of its timestamp is emptied, so no id remains, and the row keeps its
  * number for the other devices that hold it by number.
+ *
+ * A like job already running at the disconnect cannot be stopped by
+ * WorkManager, and keeps writing. Each disconnect is counted
+ * ([KEY_DISCONNECTS]); the job reads its prefs through [guarded], which
+ * drops every write it makes once the count has moved, and owes its sheet
+ * rows again ([owe]) if it touched the sheet.
  */
 object SpotifyDataPurge {
 
     /** The user ids whose sheet rows still wait to be cleared, as JSON. */
     const val KEY_PENDING = "spotify_sheet_purge_pending"
+
+    /** How many Spotify disconnects this device has seen; holds no Spotify data. */
+    const val KEY_DISCONNECTS = "spotify_disconnect_count"
 
     /** How YouTube Music's ids are told apart in the shared local stores. */
     const val YTMUSIC_PREFIX = "ytmusic:"
@@ -55,8 +65,13 @@ object SpotifyDataPurge {
      * A deletion still owed: [userId]'s rows stamped at or before
      * [disconnectedAtMillis]. A row stamped later was written after the user
      * connected again, and is not the data this deletion is for.
+     *
+     * [spreadsheetId] is the sheet the rows were on at the disconnect, so a
+     * sheet changed or removed in the settings since does not move the
+     * deletion. Null only in an entry written before it was recorded; that
+     * one goes to the sheet configured now.
      */
-    data class Pending(val userId: String, val disconnectedAtMillis: Long)
+    data class Pending(val userId: String, val disconnectedAtMillis: Long, val spreadsheetId: String?)
 
     fun isSpotifyKey(key: String): Boolean = !key.startsWith(YTMUSIC_PREFIX)
 
@@ -75,13 +90,18 @@ object SpotifyDataPurge {
         synchronized(LocalCounters) {
             val userId = spotifyUserId?.trim()?.takeIf { it.isNotEmpty() }
                 ?: prefs.getString(AppConstants.KEY_SPOTIFY_USER_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
-            val hasSheet = !prefs.getString(AppConstants.KEY_COUNTER_SPREADSHEET_ID, null).isNullOrBlank()
+            val sheet = prefs.getString(AppConstants.KEY_COUNTER_SPREADSHEET_ID, null)?.trim()?.takeIf { it.isNotEmpty() }
 
             val editor = prefs.edit()
+            // In the same write as the deletion: a running job's later writes are dropped ([guarded]).
+            editor.putLong(KEY_DISCONNECTS, disconnects(prefs) + 1)
             listOf(
                 AppConstants.KEY_TRACK_LIKE_COUNTS,
                 AppConstants.KEY_ARTIST_LIKE_COUNTS,
                 AppConstants.KEY_TRACK_LAST_LIKED_AT,
+                // The dates #328 keeps beside the counters hold the same ids.
+                AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT,
+                AppConstants.KEY_ARTIST_LIKE_COUNTS_UPDATED_AT,
             ).forEach { key ->
                 val kept = LocalCounters.parseTimestamps(prefs.getString(key, null)).filterKeys { !isSpotifyKey(it) }
                 editor.putString(key, LocalCounters.encode(kept))
@@ -90,6 +110,13 @@ object SpotifyDataPurge {
             editor.putString(
                 AppConstants.KEY_ARTIST_LIKED_TRACKS,
                 LocalCounters.encodeArtistTracks(tracks.filterKeys { !isSpotifyKey(it) }),
+            )
+            val trackStamps = LocalCounters.parseArtistTrackStamps(
+                prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, null),
+            )
+            editor.putString(
+                AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT,
+                LocalCounters.encodeArtistTrackStamps(trackStamps.filterKeys { !isSpotifyKey(it) }),
             )
             listOf(AppConstants.KEY_FOLLOWED_ARTISTS, AppConstants.KEY_PROMOTED_TRACKS).forEach { key ->
                 val kept = LocalCounters.parseIds(prefs.getString(key, null)).filterNot { isSpotifyKey(it) }.toSet()
@@ -110,13 +137,104 @@ object SpotifyDataPurge {
             ).forEach { editor.remove(it) }
 
             var queued = false
-            if (hasSheet && userId != null) {
-                editor.putString(KEY_PENDING, encodePending(pending(prefs) + Pending(userId, nowMillis)))
+            // No sheet configured now is no sheet the rows can be on: nothing is owed.
+            if (sheet != null && userId != null) {
+                editor.putString(KEY_PENDING, encodePending(pending(prefs) + Pending(userId, nowMillis, sheet)))
                 queued = true
             }
             editor.commit()
             queued
         }
+
+    /** How many disconnects [forgetLocal] has made on this device. */
+    fun disconnects(prefs: SharedPreferences): Long = prefs.getLong(KEY_DISCONNECTS, 0L)
+
+    /**
+     * Queues the deletion of [userId]'s rows on [spreadsheetId] stamped at or
+     * before [nowMillis]: what a like job owes when a disconnect came while it
+     * was writing to the sheet, since those rows can be stamped after the
+     * disconnect or land after the first deletion read the sheet.
+     */
+    fun owe(prefs: SharedPreferences, userId: String, spreadsheetId: String, nowMillis: Long) {
+        synchronized(LocalCounters) {
+            val next = pending(prefs) + Pending(userId, nowMillis, spreadsheetId)
+            prefs.edit().putString(KEY_PENDING, encodePending(next)).commit()
+        }
+    }
+
+    /**
+     * [prefs] as seen by a job that began when [seenDisconnects] disconnects
+     * had been made: reads pass through, and every write is dropped once a
+     * disconnect has happened since. The check and the write are one step
+     * under [LocalCounters]' lock, which [forgetLocal] holds too, so no write
+     * of the job lands after the deletion.
+     */
+    fun guarded(prefs: SharedPreferences, seenDisconnects: Long): SharedPreferences =
+        GuardedPrefs(prefs, seenDisconnects)
+
+    private class GuardedPrefs(
+        private val base: SharedPreferences,
+        private val seenDisconnects: Long,
+    ) : SharedPreferences by base {
+        override fun edit(): SharedPreferences.Editor = GuardedEditor(base, base.edit(), seenDisconnects)
+    }
+
+    /** Every setter answers this editor, so a chained `.apply()` still goes through the check. */
+    private class GuardedEditor(
+        private val prefs: SharedPreferences,
+        private val base: SharedPreferences.Editor,
+        private val seenDisconnects: Long,
+    ) : SharedPreferences.Editor {
+        override fun putString(key: String, value: String?): SharedPreferences.Editor {
+            base.putString(key, value)
+            return this
+        }
+
+        override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor {
+            base.putStringSet(key, values)
+            return this
+        }
+
+        override fun putInt(key: String, value: Int): SharedPreferences.Editor {
+            base.putInt(key, value)
+            return this
+        }
+
+        override fun putLong(key: String, value: Long): SharedPreferences.Editor {
+            base.putLong(key, value)
+            return this
+        }
+
+        override fun putFloat(key: String, value: Float): SharedPreferences.Editor {
+            base.putFloat(key, value)
+            return this
+        }
+
+        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+            base.putBoolean(key, value)
+            return this
+        }
+
+        override fun remove(key: String): SharedPreferences.Editor {
+            base.remove(key)
+            return this
+        }
+
+        override fun clear(): SharedPreferences.Editor {
+            base.clear()
+            return this
+        }
+
+        override fun commit(): Boolean = synchronized(LocalCounters) {
+            if (SpotifyDataPurge.disconnects(prefs) != seenDisconnects) false else base.commit()
+        }
+
+        override fun apply() {
+            synchronized(LocalCounters) {
+                if (SpotifyDataPurge.disconnects(prefs) == seenDisconnects) base.apply()
+            }
+        }
+    }
 
     fun pending(prefs: SharedPreferences): List<Pending> = parsePending(prefs.getString(KEY_PENDING, null))
 
@@ -125,12 +243,17 @@ object SpotifyDataPurge {
         return (0 until array.length()).mapNotNull { i ->
             val entry = array.optJSONObject(i) ?: return@mapNotNull null
             val userId = entry.optString("userId").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            Pending(userId, entry.optLong("at", Long.MAX_VALUE))
+            val sheet = entry.optString("spreadsheetId").trim().takeIf { it.isNotEmpty() }
+            Pending(userId, entry.optLong("at", Long.MAX_VALUE), sheet)
         }
     }
 
     fun encodePending(entries: List<Pending>): String = JSONArray(
-        entries.map { JSONObject().put("userId", it.userId).put("at", it.disconnectedAtMillis) },
+        entries.map { owed ->
+            JSONObject().put("userId", owed.userId).put("at", owed.disconnectedAtMillis).also { json ->
+                owed.spreadsheetId?.let { json.put("spreadsheetId", it) }
+            }
+        },
     ).toString()
 
     // ---- The sheet ----------------------------------------------
@@ -160,9 +283,12 @@ object SpotifyDataPurge {
     }.getOrNull()
 
     /**
-     * Clears every pending user's rows on both tabs; answers whether nothing
-     * is pending any more. A user whose rows could not be cleared stays
-     * pending for the next run. Blocking.
+     * Clears every pending user's rows on both tabs of the sheet each entry
+     * names; answers whether nothing is pending any more. A user whose rows
+     * could not be cleared stays pending for the next run. An entry that
+     * names no sheet, from before sheets were recorded, goes to the one
+     * configured now, and is dropped when there is none: no sheet is known
+     * to hold its rows. Blocking.
      */
     fun runPending(
         prefs: SharedPreferences,
@@ -170,12 +296,11 @@ object SpotifyDataPurge {
     ): Boolean {
         val owed = pending(prefs)
         if (owed.isEmpty()) return true
-        val spreadsheetId = prefs.getString(AppConstants.KEY_COUNTER_SPREADSHEET_ID, null)?.trim().orEmpty()
-        val cleared = if (spreadsheetId.isEmpty()) {
-            emptySet()
-        } else {
-            owed.filter { clearSheetRows(prefs, spreadsheetId, it, connect) == null }.toSet()
-        }
+        val configured = prefs.getString(AppConstants.KEY_COUNTER_SPREADSHEET_ID, null)?.trim().orEmpty()
+        val cleared = owed.filter { entry ->
+            val spreadsheetId = entry.spreadsheetId ?: configured
+            spreadsheetId.isEmpty() || clearSheetRows(prefs, spreadsheetId, entry, connect) == null
+        }.toSet()
         // Re-read under the lock: a disconnect may have queued another user meanwhile.
         return synchronized(LocalCounters) {
             val left = pending(prefs).filterNot { it in cleared }
@@ -184,7 +309,11 @@ object SpotifyDataPurge {
         }
     }
 
-    /** Clears [owed]'s rows on both tabs in one call; answers why it could not, or null. */
+    /**
+     * Clears [owed]'s rows on both tabs in one call; answers why it could
+     * not, or null. A spreadsheet that answers 404 is gone, and its rows with
+     * it: nothing is left to clear, so that is null too.
+     */
     fun clearSheetRows(
         prefs: SharedPreferences,
         spreadsheetId: String,
@@ -208,6 +337,8 @@ object SpotifyDataPurge {
             if (ranges.isEmpty()) return null
             val status = batchClear(token, spreadsheetId, ranges, connect)
             if (status in 200..299) null else "the counter sheet refused to clear the rows (HTTP $status)"
+        } catch (e: SheetGone) {
+            null
         } catch (e: Exception) {
             "the counter sheet could not be reached: ${e.javaClass.simpleName}"
         }
@@ -229,6 +360,7 @@ object SpotifyDataPurge {
     ): String? {
         val connection = open(token, "$API_BASE/$spreadsheetId/values/${encode(tab)}", "GET", connect)
         val status = connection.responseCode
+        if (status == 404) throw SheetGone()
         if (missingOk && status == 400) return "{}"
         if (status !in 200..299) return null
         return BufferedReader(connection.inputStream.reader()).use { it.readText() }
@@ -264,6 +396,9 @@ object SpotifyDataPurge {
     }
 
     private fun encode(range: String): String = URLEncoder.encode(range, Charsets.UTF_8.name())
+
+    /** The Sheets API answered 404 for the spreadsheet: it was deleted, or never existed. */
+    private class SheetGone : Exception()
 
     // ---- Scheduling ----------------------------------------------
 
