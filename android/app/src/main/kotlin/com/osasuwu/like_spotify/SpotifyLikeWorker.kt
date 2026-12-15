@@ -73,6 +73,10 @@ class SpotifyLikeWorker(
      */
     override fun doWork(): Result {
         pressId = inputData.getString(KEY_PRESS_ID)
+        // A background like is an app run too: the local counters past 180
+        // days go before anything counts on them (#328). An undo that then
+        // finds its entry gone changes nothing.
+        runCatching { LocalCounters.expire(prefs(), System.currentTimeMillis()) }
         if (inputData.getString(KEY_MODE) == MODE_UNDO) return runUndoJob()
         return try {
             runLike()
