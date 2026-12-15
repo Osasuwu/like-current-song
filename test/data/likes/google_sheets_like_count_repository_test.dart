@@ -55,6 +55,7 @@ void main() {
     Future<String?> Function()? userIdGetter,
     Future<void> Function(AppLog log)? appendLog,
     LikeCountRepository? localCounts,
+    DateTime Function()? clock,
   }) =>
       GoogleSheetsLikeCountRepository(
         readSpreadsheetId: readSpreadsheetId ?? () async => spreadsheetId,
@@ -65,6 +66,9 @@ void main() {
         // preferences-backed one, which a unit test can actually run.
         localCounts: localCounts ?? SharedPrefsLikeCountRepository(),
         httpClient: client,
+        // Fixed, so rows expire against the test's dates and not the day the
+        // suite runs (#327). Every fixture's stamp is within 180 days of it.
+        clock: clock ?? (() => DateTime.utc(2026, 9, 20)),
       );
 
   test('no spreadsheet means the count stays on this device', () async {
@@ -214,8 +218,8 @@ void main() {
       if (request.method == 'GET') {
         return http.Response(
           sheetBody(<List<String>>[
-            <String>['user-1', 'track-0', '9', 'FALSE', '2026-01-01T00:00:00Z'],
-            <String>['user-1', 'track-1', '4', 'TRUE', '2026-01-01T00:00:00Z'],
+            <String>['user-1', 'track-0', '9', 'FALSE', '2026-09-01T00:00:00Z'],
+            <String>['user-1', 'track-1', '4', 'TRUE', '2026-09-01T00:00:00Z'],
           ]),
           200,
         );
@@ -373,7 +377,7 @@ void main() {
       // The Kotlin background half counts a like for `track-1` while the app
       // is open: a row appears that the Dart cache has never seen.
       spy.rows.add(
-        <String>['user-1', 'track-1', '1', 'FALSE', '2026-01-01T00:00:00Z'],
+        <String>['user-1', 'track-1', '1', 'FALSE', '2026-09-01T00:00:00Z'],
       );
 
       expect(await repo.incrementTrackLikeCount('track-1'), 2);
@@ -410,8 +414,8 @@ void main() {
       // Sheets that already went wrong before the fix: the rule is that the
       // topmost row wins, so both halves agree which one to add to.
       final spy = liveSheet(<List<String>>[
-        <String>['user-1', 'track-1', '1', 'FALSE', '2026-01-01T00:00:00Z'],
-        <String>['user-1', 'track-1', '1', 'FALSE', '2026-01-02T00:00:00Z'],
+        <String>['user-1', 'track-1', '1', 'FALSE', '2026-09-01T00:00:00Z'],
+        <String>['user-1', 'track-1', '1', 'FALSE', '2026-09-02T00:00:00Z'],
       ]);
       final repo = repoOver(spy.client);
 
@@ -624,6 +628,188 @@ void main() {
         1,
       );
       expect(logs.single.httpCode, 500);
+    });
+  });
+
+  group('rows past 180 days are cleared before anything is counted (#327)',
+      () {
+    // The tests' clock is 2026-09-20: `expired` is 181 days before it,
+    // `kept` 179.
+    const expired = '2026-03-23T00:00:00Z';
+    const kept = '2026-03-25T00:00:00Z';
+
+    /// A tab holding [rows] that takes a `values:batchClear` and an append as
+    /// the Sheets API does, and answers a clear with [clearStatus].
+    ({http.Client client, List<http.Request> requests, List<List<String>> rows})
+        sheet(
+      List<List<String>> initialRows, {
+      String tab = 'Likes',
+      List<String> header = const <String>[
+        'user_id',
+        'track_id',
+        'count',
+        'backfilled',
+        'updated_at',
+      ],
+      int clearStatus = 200,
+    }) {
+      final rows = <List<String>>[...initialRows];
+      final requests = <http.Request>[];
+      return (
+        client: MockClient((request) async {
+          requests.add(request);
+          if (request.method == 'GET') {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'values': <List<String>>[header, ...rows],
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('values:batchClear')) {
+            if (clearStatus != 200) return http.Response('nope', clearStatus);
+            final ranges = jsonDecode(request.body)['ranges'] as List;
+            for (final range in ranges) {
+              final match = RegExp(r'!A(\d+):([A-Z])').firstMatch('$range')!;
+              final row = rows[int.parse(match.group(1)!) - 2];
+              final last = match.group(2)!.codeUnitAt(0) - 0x41;
+              for (var cell = 0; cell <= last; cell++) {
+                row[cell] = '';
+              }
+            }
+            return http.Response('{}', 200);
+          }
+          if (request.method == 'POST') {
+            final appended =
+                (jsonDecode(request.body)['values'] as List).single as List;
+            rows.add(appended.map((cell) => '$cell').toList());
+            final at = rows.length + 1;
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'updates': <String, dynamic>{'updatedRange': '$tab!A$at:E$at'},
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 200);
+        }),
+        requests: requests,
+        rows: rows,
+      );
+    }
+
+    test('a like of a track whose row expired clears it and starts at 1',
+        () async {
+      final spy = sheet(<List<String>>[
+        <String>['user-1', 'track-1', '7', 'FALSE', expired],
+        <String>['user-1', 'track-0', '4', 'FALSE', kept],
+      ]);
+      final repo = repoOver(spy.client);
+
+      expect(await repo.incrementTrackLikeCount('track-1'), 1);
+
+      expect(spy.requests.map((r) => '${r.method} ${r.url.path}'), <String>[
+        'GET /v4/spreadsheets/sheet-1/values/Likes',
+        'POST /v4/spreadsheets/sheet-1/values:batchClear',
+        'POST /v4/spreadsheets/sheet-1/values/Likes:append',
+      ]);
+      expect(jsonDecode(spy.requests[1].body), <String, dynamic>{
+        'ranges': <String>['Likes!A2:D2'],
+      });
+      expect(spy.rows, <List<String>>[
+        <String>['', '', '', '', expired],
+        <String>['user-1', 'track-0', '4', 'FALSE', kept],
+        <String>['user-1', 'track-1', '1', 'FALSE', '2026-09-20T00:00:00Z'],
+      ]);
+    });
+
+    test('tombstones are neither counted nor reported as duplicates',
+        () async {
+      final spy = sheet(<List<String>>[
+        <String>['', '', '', '', expired],
+        <String>['', '', '', '', expired],
+        <String>['user-1', 'track-1', '2', 'FALSE', kept],
+      ]);
+      final repo = repoOver(spy.client);
+
+      expect(await repo.incrementTrackLikeCount('track-1'), 3);
+
+      expect(logs, isEmpty);
+      expect(spy.requests.map((r) => r.method), <String>['GET', 'PUT', 'PUT']);
+      expect(spy.requests[1].url.path, '/v4/spreadsheets/sheet-1/values/Likes!C4');
+    });
+
+    test('a cached row that may have expired meanwhile is read again, not '
+        'written into', () async {
+      var now = DateTime.utc(2026, 9, 20);
+      final spy = sheet(<List<String>>[
+        <String>['user-1', 'track-1', '3', 'FALSE', '2026-09-20T00:00:00Z'],
+      ]);
+      final repo = repoOver(spy.client, clock: () => now);
+      expect(await repo.incrementTrackLikeCount('track-1'), 4);
+      final before = spy.requests.length;
+
+      // 179 and a half days on: inside the period by this clock, but a device
+      // whose clock runs a day ahead has already cleared the row.
+      now = DateTime.utc(2027, 3, 18, 12);
+      spy.rows[0] = <String>['', '', '', '', '2026-09-20T00:00:00Z'];
+
+      expect(await repo.incrementTrackLikeCount('track-1'), 1);
+
+      expect(
+        spy.requests.skip(before).map((r) => '${r.method} ${r.url.path}'),
+        <String>[
+          'GET /v4/spreadsheets/sheet-1/values/Likes',
+          'POST /v4/spreadsheets/sheet-1/values/Likes:append',
+        ],
+      );
+      expect(spy.rows[0], <String>['', '', '', '', '2026-09-20T00:00:00Z']);
+    });
+
+    test('a clear the sheet refuses counts the like on this device only',
+        () async {
+      final spy = sheet(
+        <List<String>>[
+          <String>['user-1', 'track-1', '7', 'FALSE', expired],
+        ],
+        clearStatus: 503,
+      );
+      final repo = repoOver(spy.client);
+
+      expect(await repo.incrementTrackLikeCount('track-1'), 1);
+
+      expect(spy.requests.map((r) => r.method), <String>['GET', 'POST']);
+      expect(spy.rows.single, <String>['user-1', 'track-1', '7', 'FALSE', expired]);
+      expect(logs.single.httpCode, 503);
+      expect(logs.single.message, contains('batchClear'));
+    });
+
+    test('an expired artist track is cleared and drops out of the count',
+        () async {
+      final spy = sheet(
+        <List<String>>[
+          <String>['user-1', 'artist-1', 'track-old', expired],
+          <String>['user-1', 'artist-1', 'track-kept', kept],
+        ],
+        tab: 'ArtistTracks',
+        header: const <String>['user_id', 'artist_id', 'track_id', 'created_at'],
+      );
+      final repo = repoOver(spy.client);
+
+      // track-kept and track-new; track-old is gone.
+      expect(
+        await repo.incrementArtistLikeCount('artist-1', trackId: 'track-new'),
+        2,
+      );
+
+      expect(jsonDecode(spy.requests[1].body), <String, dynamic>{
+        'ranges': <String>['ArtistTracks!A2:C2'],
+      });
+      expect(spy.rows, <List<String>>[
+        <String>['', '', '', expired],
+        <String>['user-1', 'artist-1', 'track-kept', kept],
+        <String>['user-1', 'artist-1', 'track-new', '2026-09-20T00:00:00Z'],
+      ]);
     });
   });
 
