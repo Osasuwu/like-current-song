@@ -78,6 +78,15 @@ you sign in from its Settings window.
   refresh under way does not write the tokens back. The rows are cleared on
   the sheet set up at the disconnect, even if it is changed afterwards; a
   sheet since deleted needs nothing more.
+- Android: a like, undo or sign-in refresh still running in the app when
+  you disconnect Spotify writes nothing back afterwards: no tokens, user id,
+  counters, queued likes or log lines, and no tokens handed to the
+  background half (#340). It writes no new row to the counter sheet either,
+  and a row it sent just before the disconnect is cleared once it has
+  landed, also when the app is closed before the write finished (the next
+  start catches up). This closes the window #323 left on the in-app path.
+  `docs/reference/disconnect-audit.md` lists every path that writes Spotify
+  data and how each handles a disconnect.
 - **Android: Spotify is asked only for the permissions the switched-on features
   use (#322).** A fresh sign-in with every extra action off asks for what
   liking needs (`user-read-playback-state`, `user-library-modify`,
