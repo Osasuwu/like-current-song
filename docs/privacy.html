@@ -38,8 +38,8 @@
 
 <p>
   When you connect an account, the app asks that service for the permissions listed
-  below. On Android, Spotify is asked only for what the features you have switched on
-  use; everything else asks for one fixed set at sign-in.
+  below. Spotify is asked only for what the features you have switched on use, on
+  Android and on the desktop; everything else asks for one fixed set at sign-in.
 </p>
 
 <h3>Spotify</h3>
@@ -56,8 +56,9 @@
       made yourself.</li>
   <li><strong>Playlist actions</strong> — the like playlist, archive clean-up and the
       best playlist: <strong>your playlists</strong>, read and write
-      (<code>playlist-read-private</code>, <code>playlist-read-collaborative</code>,
-      <code>playlist-modify-private</code>, <code>playlist-modify-public</code>) — to
+      (<code>playlist-read-private</code>, <code>playlist-read-collaborative</code>
+      on Android, <code>playlist-modify-private</code>,
+      <code>playlist-modify-public</code>) — to
       find the playlist by name, create it if it is missing, and add or remove the
       song.</li>
   <li><strong>Follow artist</strong>: <strong>following artists</strong>
@@ -66,14 +67,14 @@
 </ul>
 
 <p>
-  On Android a fresh sign-in asks only for the liking permissions, plus those of any
-  feature already switched on. Switching a feature on later opens Spotify's consent
-  page for the one permission group it adds; if you decline, the feature stays off and
-  the app says why. A sign-in made before this change keeps the full set it was given
-  and keeps working, with no new sign-in; switching a feature off does not take a
-  permission back until you next sign in. The desktop app still asks for every
-  permission above at sign-in. You can see and revoke what was granted at any time
-  (see below).
+  A fresh sign-in asks only for the liking permissions, plus those of any feature
+  already switched on. Switching a feature on later (on the desktop: saving it in the
+  Settings window, or at the end of <code>--setup</code>) opens Spotify's consent page
+  for the permission group it adds; if you decline, the feature stays off and the app
+  says why. A sign-in made before this change keeps the full set it was given and
+  keeps working, with no new sign-in; switching a feature off does not take a
+  permission back until you next sign in. You can see and revoke what was granted at
+  any time (see below).
 </p>
 
 <h3>YouTube Music</h3>

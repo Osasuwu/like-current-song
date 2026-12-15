@@ -21,11 +21,23 @@ Spotify Developer app.
    A browser opens for the Spotify login (PKCE, so no client secret is
    needed), and the tokens are saved to `~/.like_spotify/spotify_token.json`.
 
-Requested scopes: `user-library-modify`, `user-library-read`,
-`user-read-playback-state`, `playlist-read-private`,
-`playlist-modify-private`, `playlist-modify-public`, `user-follow-modify`,
-`user-follow-read`. The playlist and follow scopes are what the optional
-actions need, so turning those on later needs no new sign-in.
+Requested scopes (#322): only what the switched-on features use. Liking always
+asks for `user-library-modify`, `user-library-read` and
+`user-read-playback-state`. The like playlist, archive clean-up (and its
+discard hotkey) and the best playlist add `playlist-read-private`,
+`playlist-modify-private` and `playlist-modify-public`. Follow-artist adds
+`user-follow-modify` and `user-follow-read`. Best and follow-artist count only
+while counter storage is set, since they do nothing without it. The map is
+`FEATURE_SCOPES` in `__init__.py`, the one place on the desktop that names a
+scope.
+
+Switching one of those features on later, by saving it in the Settings window
+or at the end of `--setup`, opens Spotify's consent page for what it adds. The
+feature is saved off until Spotify grants it; if you decline, it stays off and
+the window or the wizard says why. The granted set is stored as `scope` in
+`spotify_token.json`. A sign-in from before this change has no `scope` there,
+counts as holding every scope, and keeps working with no new sign-in; its
+first token refresh stores the real set.
 
 ## Endpoints
 

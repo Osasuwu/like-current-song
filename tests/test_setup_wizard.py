@@ -51,9 +51,14 @@ class _FakeProvider:
     def has_tokens(self) -> bool:
         return self._has
 
-    def authorize(self) -> None:
+    def authorize(self, features=()) -> None:
         self.authorize_calls += 1
         self._has = True
+
+    def missing_features(self, _features) -> tuple[str, ...]:
+        # Every scope granted, so the end-of-setup grant (#322) never runs
+        # here; `test_spotify_grant.py` covers it.
+        return ()
 
 
 @pytest.fixture
