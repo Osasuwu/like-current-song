@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
  * What a Spotify disconnect deletes (#323). The Spotify Developer Terms in
  * force from 2027-01-07 (V.8, Policy I.1.2) say that once a user disconnects,
  * their Spotify personal data is deleted within five days, wherever it lives,
- * and so on the counter sheet the user owns as well.
+ * and so on the counter sheet the user owns as well. The desktop half
+ * clears the same rows from its own disconnect (#339).
  *
  * [forgetLocal] deletes, at once, every record on this device that holds a
  * Spotify id: the counters, the artist-track set, the followed-artist and
