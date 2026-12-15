@@ -1,5 +1,6 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:like_spotify_mobile_app/data/spotify/spotify_disconnect_guard.dart';
 import 'package:like_spotify_mobile_app/data/spotify/spotify_token_store.dart';
 
 void main() {
@@ -41,6 +42,24 @@ void main() {
       'client-abc',
       reason: 'reconnecting should not mean retyping the client ID',
     );
+  });
+
+  test('a refresh still running at a disconnect saves no tokens afterwards '
+      '(#340)', () async {
+    await SpotifyDisconnectGuard.run(() async {
+      SpotifyDisconnectGuard.disconnected();
+      await store.save(
+        accessToken: 'late-access',
+        refreshToken: 'late-refresh',
+        expiresAtEpochSec: 1700000000,
+      );
+      await store.saveGrantedScopes('user-library-modify');
+    });
+
+    expect(await store.readAccessToken(), isNull);
+    expect(await store.readRefreshToken(), isNull);
+    expect(await store.readExpiryEpochSec(), isNull);
+    expect(await store.readGrantedScopes(), isNull);
   });
 
   group('granted scopes', () {

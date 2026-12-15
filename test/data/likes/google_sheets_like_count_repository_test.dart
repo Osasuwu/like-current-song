@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:like_spotify_mobile_app/data/likes/google_sheets_like_count_repository.dart';
 import 'package:like_spotify_mobile_app/data/likes/shared_prefs_like_count_repository.dart';
+import 'package:like_spotify_mobile_app/data/likes/sheet_write_leases.dart';
+import 'package:like_spotify_mobile_app/data/spotify/spotify_disconnect_guard.dart';
 import 'package:like_spotify_mobile_app/domain/entities/app_log.dart';
 import 'package:like_spotify_mobile_app/domain/repositories/like_count_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -56,8 +58,10 @@ void main() {
     Future<void> Function(AppLog log)? appendLog,
     LikeCountRepository? localCounts,
     DateTime Function()? clock,
+    SheetWriteLeases? leases,
   }) =>
       GoogleSheetsLikeCountRepository(
+        sheetWriteLeases: leases ?? _NoLeases(),
         readSpreadsheetId: readSpreadsheetId ?? () async => spreadsheetId,
         readAccessToken: readAccessToken ?? () async => token,
         userIdGetter: userIdGetter ?? () async => userId,
@@ -862,6 +866,114 @@ void main() {
       expect(GoogleSheetsLikeCountRepository.rowFromA1Range('Likes'), 0);
     });
   });
+
+  group('a Spotify disconnect while a like counts (#340)', () {
+    /// The calls and the lease notes, in the order they happened.
+    late List<String> events;
+
+    ({http.Client client, List<http.Request> requests}) sheetWith(
+      List<List<String>> rows, {
+      int writeStatus = 200,
+    }) =>
+        recordingClient((request) {
+          events.add(request.method);
+          if (request.method == 'GET') {
+            return http.Response(sheetBody(rows), 200);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'updates': <String, dynamic>{'updatedRange': 'Likes!A2:E2'},
+            }),
+            writeStatus,
+          );
+        });
+
+    setUp(() => events = <String>[]);
+
+    test('a like that reaches the sheet after the disconnect writes nothing '
+        'there', () async {
+      final spy = sheetWith(<List<String>>[]);
+      final repo = repoOver(spy.client, leases: _RecordedLeases(events));
+
+      await SpotifyDisconnectGuard.run(() async {
+        SpotifyDisconnectGuard.disconnected();
+        await repo.incrementTrackLikeCount('track-1');
+      });
+
+      expect(spy.requests, isEmpty);
+      expect(logs, isEmpty);
+    });
+
+    test('a new row is noted while it is on the wire', () async {
+      final spy = sheetWith(<List<String>>[]);
+      final repo = repoOver(spy.client, leases: _RecordedLeases(events));
+
+      await repo.incrementTrackLikeCount('track-1');
+
+      expect(events, <String>[
+        'GET',
+        'begin user-1 sheet-1',
+        'POST',
+        'end lease-1',
+      ]);
+    });
+
+    test('both cells of a counted row are noted while they are on the wire',
+        () async {
+      final spy = sheetWith(<List<String>>[
+        <String>['user-1', 'track-1', '4', 'FALSE', '2026-09-01T00:00:00Z'],
+      ]);
+      final repo = repoOver(spy.client, leases: _RecordedLeases(events));
+
+      await repo.incrementTrackLikeCount('track-1');
+
+      expect(events, <String>[
+        'GET',
+        'begin user-1 sheet-1',
+        'PUT',
+        'end lease-1',
+        'begin user-1 sheet-1',
+        'PUT',
+        'end lease-2',
+      ]);
+    });
+
+    test('a refused write still ends its note', () async {
+      final spy = sheetWith(<List<String>>[], writeStatus: 500);
+      final repo = repoOver(spy.client, leases: _RecordedLeases(events));
+
+      await repo.incrementTrackLikeCount('track-1');
+
+      expect(events.sublist(1), <String>['begin user-1 sheet-1', 'POST', 'end lease-1']);
+    });
+  });
+}
+
+/// Notes nothing: the tests about something else.
+class _NoLeases implements SheetWriteLeases {
+  @override
+  Future<String?> begin({required String userId, required String spreadsheetId}) async =>
+      null;
+
+  @override
+  Future<void> end(String? lease) async {}
+}
+
+/// Writes each note into [events], numbering them from 1.
+class _RecordedLeases implements SheetWriteLeases {
+  _RecordedLeases(this.events);
+
+  final List<String> events;
+  var _issued = 0;
+
+  @override
+  Future<String?> begin({required String userId, required String spreadsheetId}) async {
+    events.add('begin $userId $spreadsheetId');
+    return 'lease-${++_issued}';
+  }
+
+  @override
+  Future<void> end(String? lease) async => events.add('end $lease');
 }
 
 /// The native store's contract for an artist like, on the preferences-backed

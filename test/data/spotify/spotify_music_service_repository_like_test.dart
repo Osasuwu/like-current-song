@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:like_spotify_mobile_app/data/settings/shared_prefs_settings_repository.dart';
 import 'package:like_spotify_mobile_app/data/spotify/spotify_client.dart';
+import 'package:like_spotify_mobile_app/data/spotify/spotify_disconnect_guard.dart';
 import 'package:like_spotify_mobile_app/data/spotify/spotify_models.dart'
     as models;
 import 'package:like_spotify_mobile_app/data/spotify/spotify_music_service_repository.dart';
@@ -825,6 +828,152 @@ void main() {
 
       verify(() => mockTokenStore.clear()).called(1);
       verify(() => mockSettings.forgetSpotifyData()).called(1);
+    });
+  });
+
+  group('work running at the disconnect writes nothing back (#340)', () {
+    /// Whether each write was allowed when it was made, by name.
+    late Map<String, bool> writable;
+
+    void note(String write) => writable[write] = SpotifyDisconnectGuard.allowsWrites;
+
+    setUp(() {
+      writable = <String, bool>{};
+      when(() => mockTokenStore.clear()).thenAnswer((_) async {});
+      when(() => mockPlatform.clearSpotifyUserId()).thenAnswer((_) async {});
+      when(() => mockClient.getCurrentUserId(any()))
+          .thenAnswer((_) async => 'spotify-user');
+    });
+
+    test('a token refresh that answers after the disconnect saves and syncs '
+        'nothing', () async {
+      // The stored token is about to expire, so reading the sign-in refreshes.
+      when(() => mockTokenStore.readExpiryEpochSec()).thenAnswer(
+        (_) async => DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000 + 60,
+      );
+      final lateRefresh = Completer<models.SpotifyTokenResponse>();
+      var refreshes = 0;
+      when(() => mockClient.refreshToken(
+            refreshToken: any(named: 'refreshToken'),
+            clientId: any(named: 'clientId'),
+          )).thenAnswer((_) => ++refreshes == 1
+          ? lateRefresh.future
+          // The disconnect's own look-up of the user id, before it deletes.
+          : Future<models.SpotifyTokenResponse>.value(
+              const models.SpotifyTokenResponse(
+                accessToken: 'own-access',
+                refreshToken: 'own-refresh',
+                expiresInSec: 3600,
+              ),
+            ));
+      when(() => mockTokenStore.save(
+            accessToken: any(named: 'accessToken'),
+            refreshToken: any(named: 'refreshToken'),
+            expiresAtEpochSec: any(named: 'expiresAtEpochSec'),
+          )).thenAnswer((invocation) async =>
+          note('save ${invocation.namedArguments[#accessToken]}'));
+      when(() => mockPlatform.syncSpotifyTokens(
+            accessToken: any(named: 'accessToken'),
+            refreshToken: any(named: 'refreshToken'),
+            expiresAtEpochSec: any(named: 'expiresAtEpochSec'),
+            clientId: any(named: 'clientId'),
+          )).thenAnswer((invocation) async =>
+          note('sync ${invocation.namedArguments[#accessToken]}'));
+
+      final running = repo.getAuthState();
+      await pumpEventQueue();
+      await repo.disconnect();
+      lateRefresh.complete(const models.SpotifyTokenResponse(
+        accessToken: 'late-access',
+        refreshToken: 'late-refresh',
+        expiresInSec: 3600,
+      ));
+      await running;
+
+      expect(writable['save late-access'], isFalse);
+      expect(writable['sync late-access'], isFalse);
+      // Made before the deletion, which then removes it.
+      expect(writable['save own-access'], isTrue);
+    });
+
+    test('a like that finishes after the disconnect has every write it makes '
+        'refused', () async {
+      final liking = Completer<void>();
+      when(() => mockClient.likeTrack(
+            trackId: any(named: 'trackId'),
+            accessToken: any(named: 'accessToken'),
+          )).thenAnswer((_) => liking.future);
+      when(() => mockLikeCount.recordLikedAt(any(), any()))
+          .thenAnswer((_) async => note('recordLikedAt'));
+      when(() => mockLikeCount.incrementTrackLikeCount(any()))
+          .thenAnswer((_) async {
+        note('incrementTrackLikeCount');
+        return 1;
+      });
+      // At the follow threshold, so the artist is followed and recorded.
+      when(() => mockLikeCount.incrementArtistLikeCount(any(),
+          trackId: any(named: 'trackId'))).thenAnswer((_) async {
+        note('incrementArtistLikeCount');
+        return 5;
+      });
+      when(() => mockClient.followArtists(any(), artistIds: any(named: 'artistIds')))
+          .thenAnswer((_) async {});
+      when(() => mockPlatform.markArtistFollowed(any()))
+          .thenAnswer((_) async => note('markArtistFollowed'));
+
+      final running = repo.likeTrack(trackInfo);
+      await pumpEventQueue();
+      await repo.disconnect();
+      liking.complete();
+      await running;
+
+      expect(writable, <String, bool>{
+        'recordLikedAt': false,
+        'incrementTrackLikeCount': false,
+        'incrementArtistLikeCount': false,
+        'markArtistFollowed': false,
+      });
+    });
+
+    test('a queued like retried across the disconnect is not taken off a '
+        'queue it would write back', () async {
+      final liking = Completer<void>();
+      when(() => mockClient.likeTrack(
+            trackId: any(named: 'trackId'),
+            accessToken: any(named: 'accessToken'),
+          )).thenAnswer((_) => liking.future);
+      when(() => mockLikeCount.incrementTrackLikeCount(any()))
+          .thenAnswer((_) async => 1);
+      when(() => mockLikeCount.incrementArtistLikeCount(any(),
+          trackId: any(named: 'trackId'))).thenAnswer((_) async => 1);
+      when(() => mockSettings.removePendingLike(any()))
+          .thenAnswer((_) async => note('removePendingLike'));
+
+      final running = repo.processPendingLikes(<PendingLike>[
+        PendingLike(
+          trackId: 'p-1',
+          trackName: 'Pending 1',
+          artistIds: const <String>['a-1'],
+          artistNames: const <String>['Artist 1'],
+          queuedAt: DateTime.utc(2026, 12, 14),
+        ),
+      ]);
+      await pumpEventQueue();
+      await repo.disconnect();
+      liking.complete();
+      await running;
+
+      expect(writable, <String, bool>{'removePendingLike': false});
+    });
+
+    test('a disconnect made from inside other Spotify work still deletes',
+        () async {
+      when(() => mockSettings.forgetSpotifyData())
+          .thenAnswer((_) async => note('forgetSpotifyData'));
+
+      await SpotifyDisconnectGuard.run(() => repo.disconnect());
+
+      expect(writable, <String, bool>{'forgetSpotifyData': true});
     });
   });
 }
