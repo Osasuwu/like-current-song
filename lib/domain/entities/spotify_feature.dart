@@ -95,6 +95,32 @@ enum SpotifyFeature {
     return result;
   }
 
+  /// [config] with every switch that [features] covers taken from [from],
+  /// the rest left as [config] has them. The counterpart of [switchOff]: it
+  /// switches back on what waited for a grant without undoing anything saved
+  /// since. [like] has no switch and is ignored.
+  static RuleConfig switchOn(
+    RuleConfig config,
+    Set<SpotifyFeature> features, {
+    required RuleConfig from,
+  }) {
+    var result = config;
+    if (features.contains(playlists)) {
+      result = result.copyWith(
+        likeDestination: from.likeDestination,
+        likePlaylistName: from.likePlaylistName,
+        archiveRemoveEnabled: from.archiveRemoveEnabled,
+        archivePlaylistName: from.archivePlaylistName,
+        bestEnabled: from.bestEnabled,
+        bestPlaylistName: from.bestPlaylistName,
+      );
+    }
+    if (features.contains(followArtist)) {
+      result = result.copyWith(followArtistEnabled: from.followArtistEnabled);
+    }
+    return result;
+  }
+
   /// The scopes to ask for: [like]'s and those of [features], once each, in
   /// declaration order.
   static List<String> scopesFor(Iterable<SpotifyFeature> features) {

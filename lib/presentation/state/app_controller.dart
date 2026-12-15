@@ -440,7 +440,9 @@ class AppController extends StateNotifier<AppState> {
     final waiting =
         await _musicServiceRepository.featuresAwaitingGrant(normalized);
     if (waiting.isEmpty) {
-      _rulesAwaitingGrant = null;
+      // A grant still out stays out: the screen shows its feature off, so
+      // this save says nothing about it. When Spotify answers, only that
+      // feature's switches are put on top of these rules (_finishGrant).
       await _applyRuleConfig(normalized);
       return;
     }
@@ -474,19 +476,26 @@ class AppController extends StateNotifier<AppState> {
     );
   }
 
-  /// Saves the rules a re-authorization was out for, once the sign-in that
-  /// just completed covers them; otherwise they stay off and the user is told.
+  /// Switches on what a re-authorization was out for, once the sign-in that
+  /// just completed covers it; otherwise it stays off and the user is told.
+  /// Only the waiting features' switches come from the rules saved at the
+  /// time: everything else stays as saved since.
   Future<void> _finishGrant() async {
     final pending = _rulesAwaitingGrant;
     if (pending == null) return;
     _rulesAwaitingGrant = null;
+    final merged = SpotifyFeature.switchOn(
+      state.ruleConfig,
+      _grantWaitsFor,
+      from: pending,
+    );
     final stillWaiting =
-        await _musicServiceRepository.featuresAwaitingGrant(pending);
+        await _musicServiceRepository.featuresAwaitingGrant(merged);
     if (stillWaiting.isNotEmpty) {
       await _refuseGrant(stillWaiting, null);
       return;
     }
-    await _applyRuleConfig(pending);
+    await _applyRuleConfig(merged);
   }
 
   Future<void> _refuseGrant(Set<SpotifyFeature> features, Object? error) async {
