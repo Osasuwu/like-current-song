@@ -132,3 +132,18 @@ def test_the_parser_would_notice_a_drift(dart: str) -> None:
     assert _string_list(dart, "likesHeader")
     with pytest.raises(AssertionError):
         _string(dart, "aConstantThatIsNotThere")
+
+
+def _int(source: str, name: str) -> int:
+    number = re.match(r"\s*(\d+)\b", _declaration(source, name))
+    if number is None:
+        raise AssertionError(f"{name} is no longer an integer literal")
+    return int(number.group(1))
+
+
+def test_all_three_halves_expire_counter_rows_after_the_same_number_of_days(
+    dart: str, kotlin: str
+) -> None:
+    # One half expiring sooner would clear rows the others still count (#321).
+    assert _int(dart, "retentionDays") == schema.RETENTION_DAYS
+    assert _int(kotlin, "RETENTION_DAYS") == schema.RETENTION_DAYS

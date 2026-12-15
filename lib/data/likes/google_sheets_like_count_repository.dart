@@ -369,6 +369,9 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
       for (var offset = 1; offset < values.length; offset++) {
         final row = values[offset];
         if (row is! List || row.length < 3) continue;
+        // A tombstone: an expired row with its ids cleared (#321). It holds
+        // nothing to count, and several of them are not duplicates.
+        if ('${row[0]}'.isEmpty || '${row[1]}'.isEmpty) continue;
         final key = _key('${row[0]}', '${row[1]}');
         // The topmost row for a pair wins, and the ones below it are left
         // alone. `LikeCounter.findRow` returns its first match too, so both

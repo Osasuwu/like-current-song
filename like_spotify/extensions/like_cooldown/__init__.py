@@ -43,16 +43,28 @@ logger = logging.getLogger(__name__)
 
 
 class _CooldownStore:
-    """Local JSON map of `track_id -> last_liked_at (unix seconds)`."""
+    """Local JSON map of `track_id -> last_liked_at (unix seconds)`.
 
-    def __init__(self, path: Path) -> None:
+    With `max_age`, each record drops the stamps older than it: past the
+    cooldown window a stamp decides nothing, and the Spotify Developer Terms
+    let the app keep a track id only while it needs it (#321).
+    """
+
+    def __init__(self, path: Path, max_age: float | None = None) -> None:
         self._path = path
+        self._max_age = max_age
 
     def last_liked_at(self, track_id: str) -> float | None:
         return self._load().get(track_id)
 
     def record(self, track_id: str, at: float) -> None:
         state = self._load()
+        if self._max_age is not None:
+            state = {
+                key: stamp
+                for key, stamp in state.items()
+                if isinstance(stamp, (int, float)) and at - stamp <= self._max_age
+            }
         state[track_id] = at
         self._save(state)
 
@@ -113,5 +125,5 @@ def build_like_cooldown(
 ) -> tuple[LikeCooldownGate, LikeCooldownRecorder]:
     """Factory called by the host. Returns the (pre, post) action pair —
     both must be wired into the same `Pipeline` to share cooldown state."""
-    store = _CooldownStore(state_path)
+    store = _CooldownStore(state_path, max_age=minutes * 60)
     return LikeCooldownGate(store, minutes=minutes), LikeCooldownRecorder(store)

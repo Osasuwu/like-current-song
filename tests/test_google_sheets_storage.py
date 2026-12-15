@@ -22,6 +22,9 @@ from like_spotify.core.types import CurrentTrack
 from like_spotify.extensions.google_sheets_storage import GoogleSheetsStorage
 from tests.test_storage_contract import SheetsSim as TwoTabSheetsSim
 
+# 2026-01-02T00:00:00Z.
+SEEDED_DAY_AFTER = 1767312000.0
+
 
 @dataclass
 class FakeResponse:
@@ -108,6 +111,9 @@ def sim_and_storage(monkeypatch):
         spreadsheet_id="sheet-1",
         token_provider=lambda: "tok",
         sheet_name="Likes",
+        # The rows these tests seed are stamped 2026-01-01; a day later none
+        # of them is past retention (#321), whatever today's date is.
+        clock=lambda: SEEDED_DAY_AFTER,
     )
     return sim, storage
 
@@ -300,6 +306,7 @@ async def test_duplicate_reported_once_and_nothing_deleted(sim_and_storage) -> N
         token_provider=lambda: "tok",
         sheet_name="Likes",
         notice=notices.append,
+        clock=lambda: SEEDED_DAY_AFTER,
     )
     sim.rows.append(["user-1", "trk-a", 1, "FALSE", "2026-01-01T00:00:00Z"])
     sim.rows.append(["user-1", "trk-a", 1, "FALSE", "2026-01-01T00:00:00Z"])
@@ -624,7 +631,9 @@ class ArtistTabSim(TwoTabSheetsSim):
 
 
 def _sheets_storage() -> GoogleSheetsStorage:
-    return GoogleSheetsStorage(spreadsheet_id="sheet-1", token_provider=lambda: "tok")
+    return GoogleSheetsStorage(
+        spreadsheet_id="sheet-1", token_provider=lambda: "tok", clock=lambda: SEEDED_DAY_AFTER
+    )
 
 
 @pytest.fixture
