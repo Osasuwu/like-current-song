@@ -115,7 +115,7 @@ def _run_like_once() -> int:
         post_like_actions=post_actions,
         like_destination=destination,
     )
-    return _common.run_one_shot(pipeline, feedback)
+    return _common.run_one_shot(pipeline, feedback, provider=provider, storage=storage)
 
 
 def _run_discard_once() -> int:
@@ -136,7 +136,7 @@ def _run_discard_once() -> int:
             title="Like Current Song — setup required",
         )
         return 2
-    return _common.run_one_shot(pipeline, feedback)
+    return _common.run_one_shot(pipeline, feedback, provider=provider)
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -243,13 +243,17 @@
       promoted-track records (<code>followed_artists.json</code>,
       <code>promoted_tracks.json</code>) and the log (<code>startup.log</code>, emptied).
       The undo journal and the cached ids live only in the running tray's memory; the
-      tray restarts without them. YouTube Music's records, the Google sign-in and
-      <code>config.json</code> stay.</li>
+      tray restarts without them. A like still running when you disconnect is let
+      finish first, and whatever it wrote, here or on the sheet, is deleted as well.
+      YouTube Music's records, the Google sign-in and <code>config.json</code> stay.</li>
   <li><strong>On the counter sheet</strong>: your rows are cleared as described above.
       If the sheet cannot be reached, the Settings window says the deletion is pending,
       and the tray retries it when it starts and every hour while it runs (on macOS and
       Linux, which have no tray, run the command again). Disconnecting again also
-      retries it.</li>
+      retries it. The rows are cleared on the sheet that was set up when you
+      disconnected, even if you change it in Settings afterwards; a sheet you have since
+      deleted took your rows with it. With no sheet set up there is nothing to clear
+      there.</li>
 </ul>
 
 <p>

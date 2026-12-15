@@ -628,11 +628,13 @@ def test_a_one_shot_like_with_spotify_still_connected_keeps_what_it_wrote(
 
     class _Like:
         async def run_once(self) -> None:
-            _write(home / "like_cooldown.json", {"trk-9": 2.0})
+            _in_flight_writes(home, sim)
 
     _common.run_one_shot(_Like(), _stub.CliFeedback(), provider=_ServedSpotify(), storage=_storage())
 
     assert json.loads((home / "like_cooldown.json").read_text()) == {"trk-9": 2.0}
+    assert sim.sheets["Likes"][-1] == ["user-a", "trk-9", "1", "FALSE", AFTER]
+    assert _spotify_data.pending_deletions() == []
 
 
 def _running_loop() -> asyncio.AbstractEventLoop:

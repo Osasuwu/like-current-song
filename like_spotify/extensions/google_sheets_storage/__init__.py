@@ -118,6 +118,7 @@ __all__ = [
     "HEADER_ROW",
     "SHEETS_API_LIBRARY_URL",
     "SheetsApiDisabledError",
+    "SpreadsheetNotFoundError",
     "SPREADSHEET_TITLE",
     "STORAGE",
     "UPDATED_AT_COLUMN",
@@ -129,6 +130,10 @@ __all__ = [
 
 TokenProvider = Callable[[], str]
 Notice = Callable[[str], None]
+
+
+class SpreadsheetNotFoundError(RuntimeError):
+    """The Sheets API answered 404 for the spreadsheet: deleted, or never there."""
 
 
 class GoogleSheetsStorage(Storage):
@@ -199,6 +204,11 @@ class GoogleSheetsStorage(Storage):
         # assumes it is already held. Nothing re-enters.
         self._lock = threading.Lock()
 
+    @property
+    def spreadsheet_id(self) -> str:
+        """The spreadsheet this storage reads and writes."""
+        return self._sid
+
     async def increment(
         self,
         user_id: str,
@@ -243,7 +253,8 @@ class GoogleSheetsStorage(Storage):
         devices (#278 S4). A row stamped after *before* is a like made after
         reconnecting, and stays. A missing ArtistTracks tab has nothing to
         clear. Blocking; raises when the sheet cannot be read or written, so
-        the caller keeps the deletion pending. Returns the rows cleared.
+        the caller keeps the deletion pending, and `SpreadsheetNotFoundError`
+        when the spreadsheet is gone, rows and all. Returns the rows cleared.
         """
         with self._lock:
             likes = self._read_likes_rows()
@@ -276,6 +287,8 @@ class GoogleSheetsStorage(Storage):
         if r.status_code >= 500:
             raise TransientError(f"sheets get 5xx: {r.status_code}")
         _raise_if_api_disabled(r)
+        if r.status_code == 404:
+            raise SpreadsheetNotFoundError(f"sheets get 404: {r.text}")
         if r.status_code >= 400:
             raise RuntimeError(f"sheets get {r.status_code}: {r.text}")
         return r.json().get("values", []) or []

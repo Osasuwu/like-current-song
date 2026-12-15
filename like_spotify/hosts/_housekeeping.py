@@ -11,6 +11,9 @@ a separate one):
   memory, with the undo journal, the cached playlist id and the counter
   sheet's row cache. `on_spotify_disconnected` fires once when the token
   file disappears, and the tray restarts on it, which drops all of that.
+  First it waits for the work still running (`wait_for_running_work`): a
+  like in flight at the disconnect may still write its records and its
+  sheet row, which `_spotify_data.settle_after_disconnect` then deletes.
 
 Toolkit-free and clock-injected, so `tick` is tested directly; `start` only
 runs it on a daemon thread every `TICK_S`.
@@ -18,6 +21,7 @@ runs it on a daemon thread every `TICK_S`.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from typing import Callable
@@ -28,6 +32,30 @@ from . import _common, _spotify_data
 RETRY_EVERY_S = 60 * 60
 #: How often the tray looks for a disconnect.
 TICK_S = 30.0
+#: How long the tray waits for a like in flight before it settles anyway.
+SETTLE_TIMEOUT_S = 60.0
+
+
+def wait_for_running_work(loop: asyncio.AbstractEventLoop, timeout: float) -> bool:
+    """Block until every task on *loop* (a running loop on another thread)
+    has finished, or *timeout* seconds have passed. True when all finished.
+
+    A task's blocking legs run in threads it awaits, so a finished task has
+    written all it will.
+    """
+
+    async def settle() -> bool:
+        me = asyncio.current_task()
+        others = [t for t in asyncio.all_tasks() if t is not me]
+        if not others:
+            return True
+        _done, pending = await asyncio.wait(others, timeout=timeout)
+        return not pending
+
+    try:
+        return asyncio.run_coroutine_threadsafe(settle(), loop).result(timeout=timeout + 5.0)
+    except Exception:
+        return False
 
 
 class Housekeeping:

@@ -37,7 +37,11 @@ you sign in from its Settings window.
   `~/.like_spotify/`, and clears your rows on both counter-sheet tabs. A
   sheet that cannot be reached leaves the deletion pending: the window says
   so, and the tray retries it at start and every hour. A running tray stops
-  using the deleted tokens and restarts without them.
+  using the deleted tokens and restarts without them, once a like still
+  running has finished; what that like wrote is deleted too, and a token
+  refresh under way does not write the tokens back. The rows are cleared on
+  the sheet set up at the disconnect, even if it is changed afterwards; a
+  sheet since deleted needs nothing more.
 
 ## [1.6.0] - 2026-12-03
 

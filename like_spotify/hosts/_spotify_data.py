@@ -21,6 +21,10 @@ The same steps as the Android half (#334):
   reached is retried: by the tray at start and every hour, by the Settings
   window's Disconnect button and by `like-current-song disconnect-spotify`.
 
+Work still running at the disconnect (a like in flight in the tray, a
+one-shot like) can write after it: once that work has finished, its process
+calls `settle_after_disconnect`, which deletes those writes too.
+
 The rows are found by the Spotify user id, which the desktop never stores:
 it is asked from Spotify before the tokens go. When that fails (offline, or
 access already removed on Spotify's account page), the local data is still
@@ -40,7 +44,10 @@ from pathlib import Path
 from typing import Callable
 
 from like_spotify.auth import google as google_auth
-from like_spotify.extensions.google_sheets_storage import GoogleSheetsStorage
+from like_spotify.extensions.google_sheets_storage import (
+    GoogleSheetsStorage,
+    SpreadsheetNotFoundError,
+)
 
 from . import _common
 
@@ -140,6 +147,29 @@ def forget_local() -> list[str]:
     return failed
 
 
+def settle_after_disconnect(
+    *,
+    user_id: str | None,
+    spreadsheet_id: str | None,
+    clock: Callable[[], float] = time.time,
+) -> None:
+    """What a process owes once its Spotify work, still running when Spotify
+    was disconnected, has finished: a like in flight in the tray, or a
+    one-shot like. That work may have written after the deletion, so its
+    local records are deleted again, unless Spotify has been connected again
+    since (they are then the new session's). The rows it may have written
+    on the sheet, *spreadsheet_id*, for *user_id*, can be stamped after the
+    disconnect, or have landed after the deletion read the sheet: they are
+    owed again, up to now. Blocking (network)."""
+    if not _common.SPOTIFY_TOKEN_FILE.exists():
+        forget_local()
+    if user_id and spreadsheet_id:
+        _add_pending(
+            {"user_id": user_id, "spreadsheet_id": spreadsheet_id, "disconnected_at": clock()}
+        )
+        retry_pending()
+
+
 def _try(failed: list[str], path: Path, step: Callable[[Path], None]) -> None:
     try:
         step(path)
@@ -209,15 +239,28 @@ def pending_deletions() -> list[dict]:
 
 
 def retry_pending() -> bool:
-    """Try every pending sheet deletion once. True when none is left."""
+    """Try every pending sheet deletion once. True when none is left.
+
+    Each entry goes to the sheet it names, the one its rows were on, not to
+    the one set up now. A spreadsheet that is gone (404) took the rows with
+    it, and an entry naming no sheet has none to clear: both are done.
+    """
     entries = pending_deletions()
     if not entries:
         return True
     done = []
     for entry in entries:
+        if not entry["spreadsheet_id"].strip():
+            done.append(entry)
+            continue
         try:
             _storage_for(entry["spreadsheet_id"]).forget_user(
                 entry["user_id"], before=float(entry["disconnected_at"])
+            )
+        except SpreadsheetNotFoundError:
+            logger.warning(
+                "The counter sheet a Spotify deletion was owed on is gone, and "
+                "your rows with it; nothing is left to delete there."
             )
         except Exception as e:
             # No id in the message: this log is not wiped again.
