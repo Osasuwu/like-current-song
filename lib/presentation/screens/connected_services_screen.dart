@@ -148,6 +148,19 @@ class ConnectedServicesScreen extends ConsumerWidget {
             const SizedBox(height: 4),
             const Text('Connect turns on once you accept the terms.'),
           ],
+          // #323: the rest of the Spotify data went at disconnect; the sheet
+          // rows wait for the sheet, and the user should know they are not
+          // gone yet.
+          if (!isYouTubeMusic && state.spotifySheetDeletionPending) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              'Deleting your Spotify rows from the shared like counter sheet: '
+              'pending until the sheet can be reached. The app retries at '
+              'least once a day.',
+              key: const Key('spotify-sheet-deletion-pending'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
           // The other service's credentials are otherwise unreachable while
           // Automatic is on: picking a service is what this screen follows,
           // and Automatic is the absence of a pick.
@@ -177,7 +190,10 @@ class ConnectedServicesScreen extends ConsumerWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: OutlinedButton(
-              onPressed: controller.refreshBatteryOptimizationStatus,
+              onPressed: () {
+                controller.refreshBatteryOptimizationStatus();
+                controller.refreshSpotifyDataDeletion();
+              },
               child: const Text('Refresh status'),
             ),
           ),

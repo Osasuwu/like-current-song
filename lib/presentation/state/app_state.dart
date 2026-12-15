@@ -39,6 +39,9 @@ class AppState {
   /// screen's Undo button (#268).
   final UndoWindow? undoWindow;
 
+  /// Whether a Spotify disconnect's deletion of the user's counter-sheet
+  /// rows is still waiting for the sheet to answer (#323).
+  final bool spotifySheetDeletionPending;
   /// Whether the current version of the end-user terms was accepted (#324).
   /// Spotify's sign-in does not start until it has been.
   final bool termsAccepted;
@@ -85,6 +88,7 @@ class AppState {
     this.liking = false,
     this.pendingLikesCount = 0,
     this.undoWindow,
+    this.spotifySheetDeletionPending = false,
     this.termsAccepted = false,
   });
 
@@ -126,6 +130,7 @@ class AppState {
     int? pendingLikesCount,
     UndoWindow? undoWindow,
     bool clearUndoWindow = false,
+    bool? spotifySheetDeletionPending,
     bool? termsAccepted,
   }) {
     return AppState(
@@ -148,6 +153,8 @@ class AppState {
       liking: liking ?? this.liking,
       pendingLikesCount: pendingLikesCount ?? this.pendingLikesCount,
       undoWindow: clearUndoWindow ? null : (undoWindow ?? this.undoWindow),
+      spotifySheetDeletionPending:
+          spotifySheetDeletionPending ?? this.spotifySheetDeletionPending,
       termsAccepted: termsAccepted ?? this.termsAccepted,
     );
   }

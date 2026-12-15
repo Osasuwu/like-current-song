@@ -170,7 +170,8 @@ void main() {
         expect(uri.queryParameters['state'], equals(state));
       });
 
-      test('includes scope with all required permissions', () {
+      test('asks only for what liking needs when no scopes are named', () {
+        // #322: nothing an optional feature uses is asked for by default.
         final uri = client.buildAuthorizeUri(
           clientId: 'client_id',
           redirectUri: 'http://localhost:8888/callback',
@@ -178,13 +179,25 @@ void main() {
           state: 'test_state',
         );
 
-        final scope = uri.queryParameters['scope'];
-        expect(scope, isNotNull);
-        expect(scope, contains('user-library-modify'));
-        expect(scope, contains('user-library-read'));
-        expect(scope, contains('user-read-playback-state'));
-        expect(scope, contains('playlist-modify-private'));
-        expect(scope, contains('playlist-modify-public'));
+        expect(
+          uri.queryParameters['scope'],
+          'user-read-playback-state user-library-modify user-library-read',
+        );
+      });
+
+      test('asks for exactly the scopes it is given, space-separated', () {
+        final uri = client.buildAuthorizeUri(
+          clientId: 'client_id',
+          redirectUri: 'http://localhost:8888/callback',
+          codeChallenge: 'test_challenge',
+          state: 'test_state',
+          scopes: const <String>['user-library-modify', 'user-follow-modify'],
+        );
+
+        expect(
+          uri.queryParameters['scope'],
+          'user-library-modify user-follow-modify',
+        );
       });
     });
 
@@ -208,6 +221,28 @@ void main() {
         expect(result.accessToken, equals('access_token_value'));
         expect(result.refreshToken, equals('refresh_token_value'));
         expect(result.expiresInSec, equals(3600));
+        expect(result.scope, isNull);
+      });
+
+      test('reads the scopes Spotify granted', () async {
+        when(() => mockHttpClient.post(
+              any(),
+              headers: any(named: 'headers'),
+              body: any(named: 'body'),
+            )).thenAnswer((_) async => http.Response(
+              '{"access_token":"a","refresh_token":"r","expires_in":3600,'
+              '"scope":"user-library-read user-library-modify"}',
+              200,
+            ));
+
+        final result = await client.exchangeCode(
+          code: 'auth_code',
+          clientId: 'client_id',
+          redirectUri: 'http://localhost:8888/callback',
+          codeVerifier: 'code_verifier',
+        );
+
+        expect(result.scope, 'user-library-read user-library-modify');
       });
 
       test('throws exception on 400 response', () async {
@@ -285,6 +320,26 @@ void main() {
         expect(result.accessToken, equals('new_access_token'));
         expect(result.refreshToken, equals('new_refresh_token'));
         expect(result.expiresInSec, equals(3600));
+      });
+
+      test('reads the scopes the refreshed token carries', () async {
+        // How a sign-in from before #322 learns what it was granted.
+        when(() => mockHttpClient.post(
+              any(),
+              headers: any(named: 'headers'),
+              body: any(named: 'body'),
+            )).thenAnswer((_) async => http.Response(
+              '{"access_token":"a","expires_in":3600,'
+              '"scope":"user-follow-modify user-library-read"}',
+              200,
+            ));
+
+        final result = await client.refreshToken(
+          refreshToken: 'old_refresh_token',
+          clientId: 'client_id',
+        );
+
+        expect(result.scope, 'user-follow-modify user-library-read');
       });
 
       test('preserves refresh token if not in response', () async {

@@ -26,10 +26,11 @@ import json
 import os
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from like_spotify.core.pipeline import LIKE_DESTINATIONS, NATIVE
+from like_spotify.extensions import spotify as _spotify
 from like_spotify.extensions.follow_artist import (
     DEFAULT_THRESHOLD as DEFAULT_FOLLOW_THRESHOLD,
 )
@@ -386,6 +387,45 @@ def validate(s: Settings) -> Validation:
     return Validation(tuple(errors), tuple(warnings))
 
 
+# ── Spotify features (#322) ────────────────────────────────────────────
+
+
+def spotify_features(s: Settings) -> frozenset[str]:
+    """The optional Spotify features `s` switches on, by the names
+    `extensions/spotify` maps to scopes. The like itself is always implied.
+
+    Mirrors what actually runs, so no scope is asked for a feature that
+    would do nothing: a playlist action needs its playlist name, and best
+    and follow-artist read the counter, so with no counter they never run.
+    """
+    counter = s.storage_backend != "none"
+    playlists = (
+        (s.like_destination != NATIVE and bool(s.like_playlist.strip()))
+        or (s.archive_enabled and bool(s.archive_playlist.strip()))
+        or (s.best_enabled and bool(s.best_playlist.strip()) and counter)
+    )
+    features = set()
+    if playlists:
+        features.add(_spotify.PLAYLISTS)
+    if s.follow_enabled and counter:
+        features.add(_spotify.FOLLOW_ARTIST)
+    return frozenset(features)
+
+
+def switch_off(s: Settings, features) -> Settings:
+    """`s` with every switch that `features` covers turned off.
+
+    Playlist names are kept, so switching the feature on again later does
+    not make the user retype them.
+    """
+    features = set(features)
+    if _spotify.PLAYLISTS in features:
+        s = replace(s, like_destination=NATIVE, archive_enabled=False, best_enabled=False)
+    if _spotify.FOLLOW_ARTIST in features:
+        s = replace(s, follow_enabled=False)
+    return s
+
+
 # ── Writing ────────────────────────────────────────────────────────────
 
 
@@ -615,5 +655,7 @@ __all__ = [
     "hotkey_problem",
     "is_fresh",
     "settings_from_config",
+    "spotify_features",
+    "switch_off",
     "validate",
 ]

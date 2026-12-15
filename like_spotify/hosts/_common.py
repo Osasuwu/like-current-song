@@ -556,7 +556,7 @@ def resolve_feedback_volume(cfg: dict) -> float:
     return max(0.0, min(1.0, volume))
 
 
-def run_one_shot(pipeline, feedback) -> int:
+def run_one_shot(pipeline, feedback, *, provider=None, storage=None) -> int:
     """Drive a single pipeline pass via OneShotCliTrigger; return an exit code.
 
     Shared by every host's `like-once` / `discard-once` subcommand: the
@@ -564,7 +564,29 @@ def run_one_shot(pipeline, feedback) -> int:
     config errors are surfaced (handled by the caller). Exit code follows
     the pipeline's last feedback outcome — 0 on success, 1 on failure or
     if nothing was emitted — so the command is scriptable.
+
+    *provider* and *storage* are the pipeline's: when Spotify is disconnected
+    while the pass runs (#323), what it still wrote is deleted once it ends.
     """
+    # Only Spotify's provider serves a user id this way.
+    spotify = provider is not None and hasattr(provider, "served_user_id")
+    was_connected = spotify and SPOTIFY_TOKEN_FILE.exists()
+    try:
+        return _run_one_shot(pipeline, feedback)
+    finally:
+        if was_connected and not SPOTIFY_TOKEN_FILE.exists():
+            from . import _spotify_data
+
+            try:
+                _spotify_data.settle_after_disconnect(
+                    user_id=provider.served_user_id,
+                    spreadsheet_id=getattr(storage, "spreadsheet_id", None),
+                )
+            except Exception:
+                pass  # the sheet part stays pending; the disconnect's own files are gone
+
+
+def _run_one_shot(pipeline, feedback) -> int:
     trigger = make_one_shot_cli_trigger()
 
     async def emit() -> None:
@@ -653,6 +675,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                        README has told people to bind it in AutoHotkey /
                        Stream Deck since #43. Normalised to `discard-once`
                        here, so hosts only ever see the new name.
+        disconnect-spotify — sign out of Spotify and delete the Spotify data
+                       (#323): here at once, on the counter sheet as soon as
+                       it answers (see `hosts/_spotify_data.py`).
 
     Flags (back-compat with the original tray launcher):
         --setup    — interactive Client ID + browser OAuth.
@@ -664,13 +689,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "command",
         nargs="?",
         default="run",
-        choices=["run", "like-once", "discard-once", "remove-once"],
+        choices=["run", "like-once", "discard-once", "remove-once", "disconnect-spotify"],
         help=(
             "run (default) — start the long-lived host (tray on Windows). "
             "like-once — perform a single like and exit. "
             "discard-once — dislike the current track and remove it from "
             "the archive playlist, without liking it "
-            "(remove-once is a deprecated alias)."
+            "(remove-once is a deprecated alias). "
+            "disconnect-spotify — sign out of Spotify and delete your Spotify "
+            "data, on this computer and on the counter sheet."
         ),
     )
     p.add_argument("--setup", action="store_true", help="Interactive setup wizard.")

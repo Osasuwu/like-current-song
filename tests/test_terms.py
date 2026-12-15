@@ -35,9 +35,13 @@ class _FakeProvider:
         self.has_tokens = has_tokens
         self.authorize_calls = 0
 
-    def authorize(self) -> None:
+    def authorize(self, features=()) -> None:  # `features`: #322
         self.authorize_calls += 1
         self.has_tokens = True
+
+    def missing_features(self, _features) -> tuple[str, ...]:
+        # The wizard's end-of-setup grant check (#322); nothing is missing.
+        return ()
 
 
 @pytest.fixture
@@ -104,9 +108,9 @@ def test_window_connect_records_acceptance_before_signing_in(
     on_disk_at_authorize: list[dict] = []
 
     class _Recording(_FakeProvider):
-        def authorize(self) -> None:
+        def authorize(self, features=()) -> None:
             on_disk_at_authorize.append(_read_config(_common.CONFIG_FILE))
-            super().authorize()
+            super().authorize(features)
 
     fp = _Recording()
     monkeypatch.setattr(_common, "make_provider", lambda _cid: fp)

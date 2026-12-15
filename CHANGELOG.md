@@ -26,7 +26,75 @@ you sign in from its Settings window.
   browser, and the Settings window has the same box next to the Spotify
   client ID. The app remembers which version you accepted and asks again
   at your next Spotify sign-in after the terms change. If you are already
-  signed in, nothing changes until you next sign in to Spotify.
+  signed in, nothing changes until you next sign in to Spotify; switching
+  on a feature that needs a new Spotify permission (#322) is such a
+  sign-in, and the feature stays off until the terms are accepted.
+
+### Changed
+
+- Desktop: like counts in the Google Sheet now expire 180 days after a
+  track's last like (an artist's tracks: 180 days after each was recorded).
+  An expired row keeps only its date; the track's next like starts its count
+  again at 1. Required by the Spotify Developer Terms in force from
+  2027-01-07 (#321).
+- Android: the phone clears the same expired rows from the Google Sheet,
+  both when it counts a like in the background and from the app, so a
+  phone-only setup forgets them too, with no desktop running. A row the app
+  remembered from an earlier read is read again before it is counted on
+  (#327). The privacy policy now states the 180-day lifetime of the
+  sheet's rows.
+- Android: the phone's own like counters (track and artist counts, the last
+  time each track was liked, the tracks seen per artist) now drop every
+  entry 180 days after the last like that touched it, at the next app start
+  or like. Counts kept by an older version, which carry no date, start their
+  180 days at the first run after the update (a track's count starts from
+  its last like, where the phone knows it). Which artists were auto-followed
+  and which tracks were promoted is kept, so an artist you unfollowed is not
+  followed again (#328).
+- Android: disconnecting Spotify now deletes your Spotify data, as the
+  Spotify Developer Terms in force from 2027-01-07 require within 5 days
+  (V.8) (#323). On the phone it goes at once: tokens, user id, like counters,
+  the artist-track set, followed-artist and promoted-track records, the undo
+  journal, cached playlist ids, queued Spotify likes and the in-app log.
+  YouTube Music's records stay. Your rows on the shared counter sheet (both
+  tabs) are cleared to their date as soon as the sheet answers; until then
+  Connected services shows the deletion as pending, and it is retried at
+  least daily. The rows are cleared on the sheet that was set up when you
+  disconnected, even if you change or remove it in the settings afterwards; a
+  sheet since deleted took the rows with it, and with no sheet set up there is
+  nothing to clear. A queued background Spotify like is cancelled, and one
+  already running writes nothing more on the phone; anything it wrote to the
+  sheet is cleared as well.
+- Desktop: the same disconnect, as a *Disconnect and delete data…* button
+  under Spotify in the Settings window and as
+  `like-current-song disconnect-spotify` (#323). It deletes the Spotify
+  tokens, the like-cooldown record, the Spotify entries of the
+  followed-artist and promoted-track records and the log in
+  `~/.like_spotify/`, and clears your rows on both counter-sheet tabs. A
+  sheet that cannot be reached leaves the deletion pending: the window says
+  so, and the tray retries it at start and every hour. A running tray stops
+  using the deleted tokens and restarts without them, once a like still
+  running has finished; what that like wrote is deleted too, and a token
+  refresh under way does not write the tokens back. The rows are cleared on
+  the sheet set up at the disconnect, even if it is changed afterwards; a
+  sheet since deleted needs nothing more.
+- **Android: Spotify is asked only for the permissions the switched-on features
+  use (#322).** A fresh sign-in with every extra action off asks for what
+  liking needs (`user-read-playback-state`, `user-library-modify`,
+  `user-library-read`). Switching on the like playlist, archive clean-up, the
+  best playlist or follow-artist opens Spotify's consent page for the
+  permission that feature adds; declining leaves it off and says why. A
+  sign-in from an earlier version keeps working with no new sign-in.
+  `docs/privacy.html` lists which permission each feature uses.
+- **Desktop: Spotify is asked only for the permissions the switched-on
+  features use (#322).** A sign-in with every extra action off asks for what
+  liking needs. Saving the like playlist, archive clean-up, the best playlist
+  or follow-artist on in the Settings window, or switching one on in
+  `--setup`, opens Spotify's consent page for the permissions it adds
+  (`playlist-*`, or `user-follow-modify` and `user-follow-read`). The feature
+  stays off until Spotify grants them, and declining leaves it off and says
+  why. The granted set is kept in `spotify_token.json`; a sign-in from an
+  earlier version keeps working with no new sign-in.
 
 ## [1.6.0] - 2026-12-03
 

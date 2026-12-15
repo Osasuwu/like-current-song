@@ -37,6 +37,10 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 	override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
 		super.configureFlutterEngine(flutterEngine)
 
+		// Every app run drops the local counters past 180 days (#328). A sweep
+		// that throws must not keep the app from starting.
+		runCatching { LocalCounters.expire(prefs(), System.currentTimeMillis()) }
+
 		MethodChannel(
 			flutterEngine.dartExecutor.binaryMessenger,
 			AppConstants.CHANNEL_SERVICE
@@ -110,6 +114,26 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 						.remove(AppConstants.KEY_SPOTIFY_USER_ID)
 						.apply()
 					result.success(true)
+				}
+
+				// A Spotify disconnect (#323, Terms V.8): every local record with a
+				// Spotify id goes now, the user's counter-sheet rows as soon as the
+				// sheet answers. Answers whether that sheet deletion is pending.
+				"purgeSpotifyData" -> {
+					SpotifyLikeWorker.cancel(applicationContext)
+					val pending = SpotifyDataPurge.forgetLocal(
+						prefs(),
+						call.argument<String>("userId"),
+						System.currentTimeMillis(),
+					)
+					SpotifyDataPurge.schedule(applicationContext)
+					result.success(pending)
+				}
+
+				"isSpotifySheetPurgePending" -> {
+					// Queued again here in case a force-stop dropped the run.
+					SpotifyDataPurge.schedule(applicationContext)
+					result.success(SpotifyDataPurge.pending(prefs()).isNotEmpty())
 				}
 
 				"syncYouTubeMusicTokens" -> {
@@ -388,7 +412,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					if (kind == null || id == null) {
 						result.error(INVALID_ARGS, "incrementLocalCount needs kind \"track\" or \"artist\" and a non-blank id", null)
 					} else {
-						result.success(LocalCounters.increment(prefs(), kind, id))
+						result.success(LocalCounters.increment(counterPrefs(), kind, id))
 					}
 				}
 
@@ -401,7 +425,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					if (id == null || trackId == null) {
 						result.error(INVALID_ARGS, "recordLocalArtistTrack needs a non-blank id and trackId", null)
 					} else {
-						result.success(LocalCounters.recordArtistTrack(prefs(), id, trackId))
+						result.success(LocalCounters.recordArtistTrack(counterPrefs(), id, trackId))
 					}
 				}
 
@@ -411,7 +435,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					if (kind == null || id == null) {
 						result.error(INVALID_ARGS, "getLocalCount needs kind \"track\" or \"artist\" and a non-blank id", null)
 					} else {
-						result.success(LocalCounters.count(prefs(), kind, id))
+						result.success(LocalCounters.count(counterPrefs(), kind, id))
 					}
 				}
 
@@ -420,7 +444,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					if (kind == null) {
 						result.error(INVALID_ARGS, "loadLocalCounts needs kind \"track\" or \"artist\"", null)
 					} else {
-						result.success(LocalCounters.counts(prefs(), kind))
+						result.success(LocalCounters.counts(counterPrefs(), kind))
 					}
 				}
 
@@ -431,7 +455,7 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 					if (id == null) {
 						result.error(INVALID_ARGS, "getLastLikedAt needs a non-blank id", null)
 					} else {
-						result.success(LocalCounters.lastLikedAt(prefs(), id))
+						result.success(LocalCounters.lastLikedAt(counterPrefs(), id))
 					}
 				}
 
@@ -640,4 +664,12 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 	}
 
 	private fun prefs() = getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
+
+	/**
+	 * [prefs] with the local counters past 180 days dropped first (#328): every
+	 * counter read Dart makes over the channel goes through it, so an app left
+	 * open past an entry's expiry still never counts on it or shows it (the
+	 * like result, the diagnostics export).
+	 */
+	private fun counterPrefs() = prefs().also { runCatching { LocalCounters.expire(it, System.currentTimeMillis()) } }
 }

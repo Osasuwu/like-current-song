@@ -45,7 +45,7 @@ void main() {
             AppLog(
               at: at.toUtc(),
               actionType: 'like_track',
-              targetId: '4cOdK2wGLETKBW3PvgPWqT',
+              targetId: 'SyntheticTrackId000001',
               result: LogResult.success,
               httpCode: 200,
               message: 'Liked track',
@@ -60,7 +60,7 @@ void main() {
       expect(
         find.textContaining(
           '${two(at.hour)}:${two(at.minute)} · like_track · '
-          '4cOdK2wGLETKBW3PvgPWqT · HTTP 200',
+          'SyntheticTrackId000001 · HTTP 200',
         ),
         findsOneWidget,
       );

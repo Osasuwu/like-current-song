@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../../domain/entities/app_log.dart';
 import '../../domain/repositories/like_count_repository.dart';
+import 'counter_retention.dart';
 import 'counter_sheet_schema.dart';
 import 'like_counter_token_error.dart';
 import 'native_like_count_repository.dart';
@@ -54,6 +55,13 @@ class SheetsCallException implements Exception {
 ///   one. The extra rows are left exactly as they are; deleting a user's data
 ///   is not this counter's business. Their existence is reported once per
 ///   load on the Logs screen so it does not diverge silently.
+///
+/// Rows expire (#327). Each read of a tab first clears the rows past
+/// [CounterSheetSchema.retentionDays] up to their timestamp
+/// ([CounterRetention.sweep]) and only then counts, so an expired row is never
+/// counted and a refused clear counts the like locally instead. A cached row
+/// within [CounterRetention.clockMargin] of expiring is read again before it
+/// is written to: another device may have cleared it already.
 class GoogleSheetsLikeCountRepository implements LikeCountRepository {
   GoogleSheetsLikeCountRepository({
     required this.readSpreadsheetId,
@@ -62,8 +70,10 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
     required this.appendLog,
     LikeCountRepository localCounts = const NativeLikeCountRepository(),
     http.Client? httpClient,
+    DateTime Function()? clock,
   })  : _local = localCounts,
-        _httpClient = httpClient ?? http.Client();
+        _httpClient = httpClient ?? http.Client(),
+        _clock = clock ?? DateTime.now;
 
   /// The action type every counter line on the Logs screen carries.
   static const logActionType = 'like_count';
@@ -110,11 +120,18 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
 
   final http.Client _httpClient;
 
+  /// The time rows are stamped with and expire against; a test sets it.
+  final DateTime Function() _clock;
+
   /// The spreadsheet [_rows] and [_counts] were built from; a different id
   /// means a different sheet, so the cache is dropped.
   String? _loadedFor;
   Map<String, int>? _rows;
   Map<String, int> _counts = <String, int>{};
+
+  /// Each cached row's `updated_at`, null when the cell does not parse, so a
+  /// row that nears expiry while it sits in the cache is read again (#327).
+  Map<String, DateTime?> _stamps = <String, DateTime?>{};
 
   /// Pairs already reported as duplicated on this sheet, so the Logs screen
   /// gets one line per pair rather than one per like.
@@ -228,7 +245,8 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
 
     try {
       final key = _key(userId, trackId);
-      final now = _nowIso();
+      final at = _clock().toUtc();
+      final now = _iso(at);
 
       // A read this call made is as fresh as the sheet gets; a cache left
       // over from an earlier like is not.
@@ -241,7 +259,10 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
       // tab, and this instance has no way to hear about them (#193). So a
       // miss means look again before appending — one extra read on the first
       // like of a track, against a wrong row that never merges back.
-      if (row == null && wasCached) {
+      // A cached row near expiry is looked at again too: another device may
+      // have cleared it, and a count written there would bring an id back
+      // into a tombstone (#327). The re-read clears it here if it is due.
+      if (wasCached && (row == null || _mayHaveExpired(key, at))) {
         _invalidate();
         rows = await _ensureLoaded(spreadsheetId, token);
         row = rows[key];
@@ -270,6 +291,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
           debugPrint('Like counter timestamp not written: $error');
         }
         _counts[key] = newCount;
+        _stamps[key] = at;
         return newCount;
       }
 
@@ -288,6 +310,7 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
       if (appendedRow > 0) {
         rows[key] = appendedRow;
         _counts[key] = newCount;
+        _stamps[key] = at;
       }
       return newCount;
     } catch (error) {
@@ -360,15 +383,30 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
     }
 
     final decoded = jsonDecode(response.body);
-    final values = decoded is Map<String, dynamic> ? decoded['values'] : null;
+    var values = decoded is Map<String, dynamic> ? decoded['values'] : null;
+    if (values is List) {
+      // Cleared before anything is counted, so a refused clear fails the
+      // press instead of counting an id that should be gone (#327).
+      values = await _cleared(
+        spreadsheetId,
+        token,
+        CounterRetention.likes,
+        values,
+      );
+    }
     final rows = <String, int>{};
     final counts = <String, int>{};
+    final stamps = <String, DateTime?>{};
+    final stampAt = CounterRetention.likes.stampAt;
     final duplicates = <String, ({int at, String trackId})>{};
     if (values is List) {
       // Row 1 is the header; data starts at row 2.
       for (var offset = 1; offset < values.length; offset++) {
         final row = values[offset];
         if (row is! List || row.length < 3) continue;
+        // A tombstone: an expired row with its ids cleared (#321). It holds
+        // nothing to count, and several of them are not duplicates.
+        if ('${row[0]}'.isEmpty || '${row[1]}'.isEmpty) continue;
         final key = _key('${row[0]}', '${row[1]}');
         // The topmost row for a pair wins, and the ones below it are left
         // alone. `LikeCounter.findRow` returns its first match too, so both
@@ -385,11 +423,15 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
         }
         rows[key] = offset + 1;
         counts[key] = int.tryParse('${row[2]}') ?? 0;
+        stamps[key] = row.length > stampAt
+            ? CounterRetention.parseSheetTime(row[stampAt])
+            : null;
       }
     }
     _loadedFor = spreadsheetId;
     _rows = rows;
     _counts = counts;
+    _stamps = stamps;
     for (final entry in duplicates.entries) {
       await _reportDuplicate(
         entry.key,
@@ -437,6 +479,43 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
     _loadedFor = null;
     _rows = null;
     _counts = <String, int>{};
+    _stamps = <String, DateTime?>{};
+  }
+
+  /// Whether the cached row for [key] may have been cleared since the tab was
+  /// read: past retention at [now], give or take a day of clock difference
+  /// between devices.
+  bool _mayHaveExpired(String key, DateTime now) {
+    final stampedAt = _stamps[key];
+    return stampedAt != null &&
+        CounterRetention.isExpired(
+          stampedAt,
+          now,
+          margin: CounterRetention.clockMargin,
+        );
+  }
+
+  /// [values], a read of [tab], once its expired rows are cleared on the
+  /// sheet (#327); no call when none expired. Throws when the sheet refuses.
+  Future<List<Object?>> _cleared(
+    String spreadsheetId,
+    String token,
+    CounterTab tab,
+    List<Object?> values,
+  ) async {
+    final swept = CounterRetention.sweep(values, tab, _clock().toUtc());
+    if (swept.ranges.isEmpty) return values;
+    final response = await _httpClient
+        .post(
+          Uri.parse('$_apiBase/$spreadsheetId/values:batchClear'),
+          headers: _headers(token),
+          body: jsonEncode(<String, dynamic>{'ranges': swept.ranges}),
+        )
+        .timeout(_timeout);
+    if (response.statusCode < 200 || response.statusCode > 299) {
+      throw _failure('batchClear', response);
+    }
+    return swept.values;
   }
 
   Future<void> _update(
@@ -528,8 +607,8 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
   }
 
   /// The desktop half writes `2026-09-20T12:34:56Z`; match it exactly.
-  static String _nowIso() {
-    final now = DateTime.now().toUtc();
+  static String _iso(DateTime at) {
+    final now = at.toUtc();
     String two(int value) => value.toString().padLeft(2, '0');
     return '${now.year.toString().padLeft(4, '0')}-${two(now.month)}-'
         '${two(now.day)}T${two(now.hour)}:${two(now.minute)}:${two(now.second)}Z';
@@ -609,14 +688,22 @@ class GoogleSheetsLikeCountRepository implements LikeCountRepository {
         throw _failure('get', response);
       }
       final decoded = jsonDecode(response.body);
-      final values = decoded is Map<String, dynamic> ? decoded['values'] : null;
+      var values = decoded is Map<String, dynamic> ? decoded['values'] : null;
+      if (values is List) {
+        values = await _cleared(
+          spreadsheetId,
+          token,
+          CounterRetention.artistTracks,
+          values,
+        );
+      }
       final tally = artistTrackTally(values, userId, artistId, trackId);
       if (tally.seen) return tally.count;
 
       await _append(
         spreadsheetId,
         token,
-        <Object>[userId, artistId, trackId, _nowIso()],
+        <Object>[userId, artistId, trackId, _iso(_clock())],
         tab: artistSheetName,
       );
       return tally.count + 1;

@@ -388,7 +388,7 @@ def test_connect_spotify_uses_provider_factory(tmp_paths, monkeypatch) -> None:
     assert not services.spotify_connected("")
     # The terms gate (#324) has its own tests in test_terms.py.
     services.connect_spotify("  cid  ", accept_terms=True)
-    assert seen == ["cid"] and fake.calls == [{}]
+    assert seen == ["cid"] and fake.calls == [{"features": ()}]
     assert services.spotify_connected("cid")
     with pytest.raises(ValueError, match="Client ID"):
         services.connect_spotify(" ", accept_terms=True)

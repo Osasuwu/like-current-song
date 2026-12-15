@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:like_spotify_mobile_app/core/app_constants.dart';
 import 'package:like_spotify_mobile_app/data/settings/shared_prefs_settings_repository.dart';
+import 'package:like_spotify_mobile_app/domain/entities/app_log.dart';
+import 'package:like_spotify_mobile_app/domain/entities/pending_like.dart';
 import 'package:like_spotify_mobile_app/domain/entities/rule_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -157,6 +159,48 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getStringList('promoted_tracks'),
           unorderedEquals(<String>['track-a', 'track-b']));
+    });
+  });
+
+  group('forgetSpotifyData (#323)', () {
+    PendingLike queued(String trackId, String provider) => PendingLike(
+          trackId: trackId,
+          trackName: 'Song $trackId',
+          artistIds: const <String>['artist-1'],
+          artistNames: const <String>['Artist One'],
+          queuedAt: DateTime.utc(2026, 12, 14),
+          providerId: provider,
+        );
+
+    test('drops Spotify likes from the queue and keeps YouTube Music ones',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await repo.savePendingLikes(<PendingLike>[
+        queued('sp-track', 'spotify'),
+        queued('yt-track', 'ytmusic'),
+      ]);
+
+      await repo.forgetSpotifyData();
+
+      final left = await SharedPrefsSettingsRepository().loadPendingLikes();
+      expect(left.map((like) => like.trackId), <String>['yt-track']);
+    });
+
+    test('forgets the promoted tracks and every log line', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await repo.markTrackPromoted('sp-track');
+      await repo.appendLog(AppLog(
+        at: DateTime.utc(2026, 12, 14),
+        actionType: 'like_track',
+        targetId: 'sp-track',
+        message: 'Liked Song sp-track',
+      ));
+
+      await repo.forgetSpotifyData();
+
+      final later = SharedPrefsSettingsRepository();
+      expect(await later.loadPromotedTracks(), isEmpty);
+      expect(await later.loadLogs(), isEmpty);
     });
   });
 

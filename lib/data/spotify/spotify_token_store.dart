@@ -1,5 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../domain/entities/spotify_feature.dart';
+
 /// What a `--dart-define-from-file=.env` build was compiled with. Only ever a
 /// seed for [SpotifyTokenStore.seedClientId]; once the store holds a client
 /// ID, that wins.
@@ -10,6 +12,7 @@ class SpotifyTokenStore {
   static const _keyRefresh = 'spotify_refresh';
   static const _keyExpiryEpoch = 'spotify_expiry_epoch';
   static const _keyClientId = 'spotify_client_id';
+  static const _keyGrantedScopes = 'spotify_granted_scopes';
 
   final FlutterSecureStorage _storage;
 
@@ -34,12 +37,25 @@ class SpotifyTokenStore {
     return int.tryParse(raw ?? '');
   }
 
+  /// The `scope` field of the last token response, as Spotify sent it.
+  Future<void> saveGrantedScopes(String scope) =>
+      _storage.write(key: _keyGrantedScopes, value: scope);
+
+  /// The scopes the current sign-in was granted, or null when no token
+  /// response since #322 has said: a sign-in from before it, which asked for
+  /// every scope.
+  Future<Set<String>?> readGrantedScopes() async {
+    final raw = await _storage.read(key: _keyGrantedScopes);
+    return raw == null ? null : SpotifyFeature.parseScopes(raw);
+  }
+
   /// Disconnects; the client ID stays, so reconnecting needs no retyping —
   /// the same bargain `YouTubeMusicTokenStore.clearTokens` makes.
   Future<void> clear() async {
     await _storage.delete(key: _keyAccess);
     await _storage.delete(key: _keyRefresh);
     await _storage.delete(key: _keyExpiryEpoch);
+    await _storage.delete(key: _keyGrantedScopes);
   }
 
   /// The Spotify app's client ID, typed into *Connected services*. PKCE means

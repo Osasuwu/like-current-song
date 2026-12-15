@@ -410,4 +410,190 @@ class LocalCountersTest {
         assertEquals(0, LocalCounters.decrement(prefs, LocalCounters.Kind.TRACK, "trk-a"))
         assertEquals(emptyMap<String, Int>(), LocalCounters.counts(prefs, LocalCounters.Kind.TRACK))
     }
+
+    // ---- retention (#328) -------------------------------------------------
+    //
+    // Every local entry lives 180 days after the last like (or undo) that
+    // touched it. The oracle is written in days, not taken from
+    // CounterSheetSchema, so a wrong constant goes red here.
+
+    private val day = 86_400_000L
+
+    // 2026-09-20T00:00:00Z, the "now" the CounterRetention tests use.
+    private val t0 = 1_789_862_400_000L
+
+    private fun stamps(prefs: FakeSharedPreferences, key: String): Map<String, Long> =
+        LocalCounters.parseTimestamps(prefs.getString(key, null))
+
+    private fun artistTracks(prefs: FakeSharedPreferences): Map<String, Set<String>> =
+        LocalCounters.parseArtistTracks(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS, null))
+
+    private fun artistTrackStamps(prefs: FakeSharedPreferences): Map<String, Map<String, Long>> =
+        LocalCounters.parseArtistTrackStamps(prefs.getString(AppConstants.KEY_ARTIST_LIKED_TRACKS_UPDATED_AT, null))
+
+    @Test
+    fun `a count untouched for more than 180 days is gone after a sweep, a fresher one stays, for both kinds`() {
+        LocalCounters.Kind.values().forEach { kind ->
+            val prefs = FakeSharedPreferences()
+            LocalCounters.increment(prefs, kind, "id-old", now = t0)
+            LocalCounters.increment(prefs, kind, "id-new", now = t0 + 100 * day)
+
+            LocalCounters.expire(prefs, t0 + 181 * day)
+
+            assertEquals(kind.name, mapOf("id-new" to 1), LocalCounters.counts(prefs, kind))
+            // The date map holds ids too, so the expired one leaves it as well.
+            assertEquals(kind.name, mapOf("id-new" to t0 + 100 * day), stamps(prefs, kind.stampsKey))
+        }
+    }
+
+    @Test
+    fun `a count lives 180 days from its last like, not its first`() {
+        val prefs = FakeSharedPreferences()
+        LocalCounters.increment(prefs, LocalCounters.Kind.TRACK, "trk-a", now = t0)
+        LocalCounters.increment(prefs, LocalCounters.Kind.TRACK, "trk-a", now = t0 + 150 * day)
+
+        LocalCounters.expire(prefs, t0 + 329 * day)
+        assertEquals(2, LocalCounters.count(prefs, LocalCounters.Kind.TRACK, "trk-a"))
+
+        LocalCounters.expire(prefs, t0 + 331 * day)
+        assertEquals(0, LocalCounters.count(prefs, LocalCounters.Kind.TRACK, "trk-a"))
+    }
+
+    @Test
+    fun `an undo is an update, so it dates the count it leaves`() {
+        // The sheet's decrement rewrites updated_at too (#327).
+        val prefs = FakeSharedPreferences()
+        repeat(2) { LocalCounters.increment(prefs, LocalCounters.Kind.TRACK, "trk-a", now = t0) }
+        LocalCounters.decrement(prefs, LocalCounters.Kind.TRACK, "trk-a", now = t0 + 100 * day)
+
+        LocalCounters.expire(prefs, t0 + 181 * day)
+
+        assertEquals(1, LocalCounters.count(prefs, LocalCounters.Kind.TRACK, "trk-a"))
+    }
+
+    @Test
+    fun `an artist's track liked more than 180 days ago leaves the set, and an artist left with none goes`() {
+        val prefs = FakeSharedPreferences()
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-a", now = t0)
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-b", now = t0 + 100 * day)
+        LocalCounters.recordArtistTrack(prefs, "artist-2", "trk-c", now = t0)
+
+        LocalCounters.expire(prefs, t0 + 181 * day)
+
+        assertEquals(mapOf("artist-1" to setOf("trk-b")), artistTracks(prefs))
+        assertEquals(mapOf("artist-1" to mapOf("trk-b" to t0 + 100 * day)), artistTrackStamps(prefs))
+    }
+
+    @Test
+    fun `liking a track again keeps it in its artist's set for another 180 days`() {
+        val prefs = FakeSharedPreferences()
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-a", now = t0)
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-a", now = t0 + 100 * day)
+
+        LocalCounters.expire(prefs, t0 + 181 * day)
+
+        assertEquals(mapOf("artist-1" to setOf("trk-a")), artistTracks(prefs))
+    }
+
+    @Test
+    fun `a last-liked stamp older than 180 days is dropped, a fresher one kept`() {
+        val prefs = FakeSharedPreferences()
+        LocalCounters.recordLikedAt(prefs, "trk-old", t0)
+        LocalCounters.recordLikedAt(prefs, "trk-new", t0 + 100 * day)
+
+        LocalCounters.expire(prefs, t0 + 181 * day)
+
+        assertNull(LocalCounters.lastLikedAt(prefs, "trk-old"))
+        assertEquals(t0 + 100 * day, LocalCounters.lastLikedAt(prefs, "trk-new"))
+        assertEquals(setOf("trk-new"), stamps(prefs, AppConstants.KEY_TRACK_LAST_LIKED_AT).keys)
+    }
+
+    @Test
+    fun `an entry from before dates were kept is dated by the first sweep and lives 180 days from it`() {
+        // The choice recorded on #328's PR: an undated entry is stamped at the
+        // first run, not dropped at once.
+        val prefs = FakeSharedPreferences()
+        prefs.values[AppConstants.KEY_ARTIST_LIKE_COUNTS] = """{"artist-1":4}"""
+        prefs.values[AppConstants.KEY_ARTIST_LIKED_TRACKS] = """{"artist-1":["trk-a"]}"""
+
+        LocalCounters.expire(prefs, t0)
+        LocalCounters.expire(prefs, t0 + 179 * day)
+        assertEquals(4, LocalCounters.count(prefs, LocalCounters.Kind.ARTIST, "artist-1"))
+        assertEquals(mapOf("artist-1" to setOf("trk-a")), artistTracks(prefs))
+
+        LocalCounters.expire(prefs, t0 + 181 * day)
+        assertEquals(emptyMap<String, Int>(), LocalCounters.counts(prefs, LocalCounters.Kind.ARTIST))
+        assertEquals(emptyMap<String, Set<String>>(), artistTracks(prefs))
+    }
+
+    @Test
+    fun `an undated track count is dated by the track's last like when there is one`() {
+        val prefs = FakeSharedPreferences()
+        prefs.values[AppConstants.KEY_TRACK_LIKE_COUNTS] = """{"trk-a":3,"trk-b":2}"""
+        prefs.values[AppConstants.KEY_TRACK_LAST_LIKED_AT] = """{"trk-a":$t0}"""
+
+        LocalCounters.expire(prefs, t0 + 200 * day)
+
+        // trk-a was last liked 200 days ago; trk-b has no date and starts now.
+        assertEquals(mapOf("trk-b" to 2), LocalCounters.counts(prefs, LocalCounters.Kind.TRACK))
+    }
+
+    @Test
+    fun `an unreadable date map dates its counts afresh instead of dropping them`() {
+        val prefs = FakeSharedPreferences()
+        prefs.values[AppConstants.KEY_TRACK_LIKE_COUNTS] = """{"trk-a":3}"""
+        prefs.values[AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT] = """{"trk-a":"""
+
+        LocalCounters.expire(prefs, t0)
+
+        assertEquals(3, LocalCounters.count(prefs, LocalCounters.Kind.TRACK, "trk-a"))
+        assertEquals(mapOf("trk-a" to t0), stamps(prefs, AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT))
+    }
+
+    @Test
+    fun `followed artists and promoted tracks never expire`() {
+        // Owner's decision on #328 (2026-12-13, 2026-12-14): these records are
+        // what stops a re-follow or re-promotion after the user undid it, so
+        // they are kept while the feature is on and after it is turned off.
+        val prefs = FakeSharedPreferences()
+        LocalCounters.markArtistFollowed(prefs, "artist-1")
+        LocalCounters.markTrackPromoted(prefs, "trk-a")
+
+        LocalCounters.expire(prefs, t0 + 3650 * day)
+
+        assertEquals(setOf("artist-1"), LocalCounters.followedArtists(prefs))
+        assertEquals(setOf("trk-a"), LocalCounters.promotedTracks(prefs))
+    }
+
+    @Test
+    fun `an undo of a like whose entries have expired changes nothing and creates no date`() {
+        // The undo (#273, #281) reads these entries back; one swept meanwhile
+        // fails soft: nothing to lower, nothing to take out, no error.
+        val prefs = FakeSharedPreferences()
+        LocalCounters.increment(prefs, LocalCounters.Kind.TRACK, "trk-a", now = t0)
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-a", now = t0)
+        LocalCounters.expire(prefs, t0 + 181 * day)
+
+        assertEquals(0, LocalCounters.decrement(prefs, LocalCounters.Kind.TRACK, "trk-a", now = t0 + 181 * day))
+        LocalCounters.forgetArtistTrack(prefs, "artist-1", "trk-a")
+
+        assertEquals(emptyMap<String, Int>(), LocalCounters.counts(prefs, LocalCounters.Kind.TRACK))
+        assertEquals(emptyMap<String, Long>(), stamps(prefs, AppConstants.KEY_TRACK_LIKE_COUNTS_UPDATED_AT))
+        assertEquals(emptyMap<String, Set<String>>(), artistTracks(prefs))
+    }
+
+    @Test
+    fun `an undo of a recent like still works after a sweep`() {
+        val prefs = FakeSharedPreferences()
+        repeat(2) { LocalCounters.increment(prefs, LocalCounters.Kind.ARTIST, "artist-1", now = t0) }
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-a", now = t0)
+        LocalCounters.recordArtistTrack(prefs, "artist-1", "trk-b", now = t0)
+        LocalCounters.expire(prefs, t0 + 1 * day)
+
+        assertEquals(1, LocalCounters.decrement(prefs, LocalCounters.Kind.ARTIST, "artist-1", now = t0 + 1 * day))
+        LocalCounters.forgetArtistTrack(prefs, "artist-1", "trk-b")
+
+        assertEquals(mapOf("artist-1" to setOf("trk-a")), artistTracks(prefs))
+        assertEquals(mapOf("artist-1" to mapOf("trk-a" to t0)), artistTrackStamps(prefs))
+    }
 }

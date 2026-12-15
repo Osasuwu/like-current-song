@@ -18,6 +18,7 @@ import '../../domain/entities/music_service_exceptions.dart';
 import '../../domain/entities/pending_like.dart';
 import '../../domain/entities/rule_config.dart';
 import '../../domain/entities/spotify_auth_state.dart';
+import '../../domain/entities/spotify_feature.dart';
 import '../../domain/entities/like_counter_config.dart';
 import '../../domain/entities/track_info.dart';
 import '../../domain/entities/trigger_config.dart';
@@ -76,6 +77,14 @@ class AppController extends StateNotifier<AppState> {
 
   /// Hides the Undo button once its window closes; see [_showUndoWindow].
   Timer? _undoWindowTimer;
+
+  /// The rules a Spotify re-authorization is out for (#322), saved once
+  /// Spotify grants what they need. Until then they are saved with the
+  /// features that wait switched off.
+  RuleConfig? _rulesAwaitingGrant;
+
+  /// The features [_rulesAwaitingGrant] switches on that wait for Spotify.
+  Set<SpotifyFeature> _grantWaitsFor = const <SpotifyFeature>{};
 
   Future<void> _initialize() async {
     state = state.copyWith(loading: true, clearError: true);
@@ -142,6 +151,7 @@ class AppController extends StateNotifier<AppState> {
           _platformServiceRepository.events().listen(_onNativeEvent);
       // After subscribing, so a window that opens in between is not missed.
       await refreshUndoWindow();
+      await refreshSpotifyDataDeletion();
       _linkSub ??= _appLinks.uriLinkStream.listen(_onIncomingLink);
       _connectivitySub ??= Connectivity()
           .onConnectivityChanged
@@ -420,6 +430,8 @@ class AppController extends StateNotifier<AppState> {
       clearError: true,
     );
     await refreshConnectedProviders();
+    // A Spotify disconnect may leave the counter sheet's rows pending (#323).
+    await refreshSpotifyDataDeletion();
     await addLog(
       actionType: 'service_disconnect',
       result: LogResult.success,
@@ -460,15 +472,123 @@ class AppController extends StateNotifier<AppState> {
       state = state.copyWith(lastError: errors.join(' '));
       return;
     }
-    await _settingsRepository.saveRuleConfig(normalized);
-    await _platformServiceRepository.updateRuleConfig(normalized);
-    state = state.copyWith(ruleConfig: normalized, clearError: true);
+    final waiting =
+        await _musicServiceRepository.featuresAwaitingGrant(normalized);
+    if (waiting.isEmpty) {
+      // A grant still out stays out: the screen shows its feature off, so
+      // this save says nothing about it. When Spotify answers, only that
+      // feature's switches are put on top of these rules (_finishGrant).
+      await _applyRuleConfig(normalized);
+      return;
+    }
+
+    // A feature switched on that the sign-in was not granted the scope for
+    // (#322): it stays off, everywhere, until Spotify says yes.
+    await _applyRuleConfig(SpotifyFeature.switchOff(normalized, waiting));
+    // The re-authorization is a Spotify sign-in, so it waits for the
+    // end-user terms like Connect does (#324). Terms already accepted are
+    // not asked again.
+    if (!state.termsAccepted) {
+      _rulesAwaitingGrant = null;
+      final message = _grantNeedsTermsMessage(waiting);
+      state = state.copyWith(lastError: message);
+      await addLog(
+        actionType: 'spotify_grant',
+        result: LogResult.failure,
+        message: message,
+      );
+      return;
+    }
+    _rulesAwaitingGrant = normalized;
+    _grantWaitsFor = waiting;
+    state = state.copyWith(lastError: _awaitingGrantMessage(waiting));
+    await addLog(
+      actionType: 'spotify_grant',
+      result: LogResult.info,
+      message: _awaitingGrantMessage(waiting),
+    );
+    try {
+      await _musicServiceRepository.requestGrant(normalized);
+    } catch (error) {
+      await _refuseGrant(waiting, error);
+    }
+  }
+
+  Future<void> _applyRuleConfig(RuleConfig config) async {
+    await _settingsRepository.saveRuleConfig(config);
+    await _platformServiceRepository.updateRuleConfig(config);
+    state = state.copyWith(ruleConfig: config, clearError: true);
     await addLog(
       actionType: 'rule_config',
       result: LogResult.success,
       message: 'Rule config updated',
     );
   }
+
+  /// Switches on what a re-authorization was out for, once the sign-in that
+  /// just completed covers it; otherwise it stays off and the user is told.
+  /// Only the waiting features' switches come from the rules saved at the
+  /// time: everything else stays as saved since.
+  Future<void> _finishGrant() async {
+    final pending = _rulesAwaitingGrant;
+    if (pending == null) return;
+    _rulesAwaitingGrant = null;
+    final merged = SpotifyFeature.switchOn(
+      state.ruleConfig,
+      _grantWaitsFor,
+      from: pending,
+    );
+    final stillWaiting =
+        await _musicServiceRepository.featuresAwaitingGrant(merged);
+    if (stillWaiting.isNotEmpty) {
+      await _refuseGrant(stillWaiting, null);
+      return;
+    }
+    await _applyRuleConfig(merged);
+  }
+
+  Future<void> _refuseGrant(Set<SpotifyFeature> features, Object? error) async {
+    _rulesAwaitingGrant = null;
+    final message = _grantRefusedMessage(features, error);
+    state = state.copyWith(lastError: message);
+    await addLog(
+      actionType: 'spotify_grant',
+      result: LogResult.failure,
+      message: message,
+    );
+  }
+
+  static String _featureNames(Set<SpotifyFeature> features) => features
+      .where((feature) => feature != SpotifyFeature.like)
+      .map((feature) => feature.label)
+      .join(' and ');
+
+  static String _scopeNames(Set<SpotifyFeature> features) =>
+      SpotifyFeature.values
+          .where((feature) =>
+              feature != SpotifyFeature.like && features.contains(feature))
+          .expand((feature) => feature.scopes)
+          .join(', ');
+
+  static String _awaitingGrantMessage(Set<SpotifyFeature> features) =>
+      '${_featureNames(features)} needs a Spotify permission this sign-in '
+      'does not have yet '
+      '(${_scopeNames(features)}). Approve it on the Spotify page that just '
+      'opened; until then it stays off.';
+
+  static String _grantRefusedMessage(
+    Set<SpotifyFeature> features,
+    Object? error,
+  ) =>
+      '${_featureNames(features)} stays off: Spotify did not grant the '
+      'permission it needs (${_scopeNames(features)})'
+      '${error == null ? '' : ' — $error'}. '
+      'Switch it on again to retry.';
+
+  static String _grantNeedsTermsMessage(Set<SpotifyFeature> features) =>
+      '${_featureNames(features)} stays off: switching it on needs a new '
+      'Spotify sign-in, and the Terms of Service have to be accepted first. '
+      'Accept them in Connected services, then switch it on again.';
 
   Future<void> requestBatteryOptimizationExemption() async {
     await _platformServiceRepository.openIgnoreBatteryOptimizationSettings();
@@ -507,6 +627,19 @@ class AppController extends StateNotifier<AppState> {
         message: 'Notification access is off — the trigger cannot see '
             'pause/play, so it will never fire',
       );
+    }
+  }
+
+  /// Re-reads whether a Spotify disconnect's counter-sheet deletion is still
+  /// pending (#323). A failed read leaves the last answer in place.
+  Future<void> refreshSpotifyDataDeletion() async {
+    try {
+      final pending =
+          await _platformServiceRepository.spotifySheetPurgePending();
+      if (!mounted) return;
+      state = state.copyWith(spotifySheetDeletionPending: pending);
+    } catch (_) {
+      // The flag only informs; nothing else depends on it.
     }
   }
 
@@ -769,8 +902,14 @@ class AppController extends StateNotifier<AppState> {
           result: LogResult.success,
           message: '${state.musicProvider.displayName} connected successfully',
         );
+        await _finishGrant();
       }
     } catch (error) {
+      if (_rulesAwaitingGrant != null) {
+        // Declined on the consent page: what waited stays off, and says why.
+        await _refuseGrant(_grantWaitsFor, error);
+        return;
+      }
       state = state.copyWith(lastError: 'OAuth callback failed: $error');
     }
   }

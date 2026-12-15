@@ -14,6 +14,7 @@ import 'package:like_spotify_mobile_app/domain/entities/music_routing.dart';
 import 'package:like_spotify_mobile_app/domain/entities/pending_like.dart';
 import 'package:like_spotify_mobile_app/domain/entities/rule_config.dart';
 import 'package:like_spotify_mobile_app/domain/entities/spotify_auth_state.dart';
+import 'package:like_spotify_mobile_app/domain/entities/spotify_feature.dart';
 import 'package:like_spotify_mobile_app/domain/entities/trigger_config.dart';
 import 'package:like_spotify_mobile_app/domain/entities/triple_tap_status.dart';
 import 'package:like_spotify_mobile_app/domain/entities/undo_window.dart';
@@ -121,6 +122,11 @@ class AppControllerHarness {
   /// install that never opted in looks like.
   TripleTapStatus tripleTapStatus = TripleTapStatus.off;
 
+  /// What `spotifySheetPurgePending` answers (#323), read again on every
+  /// call. Nothing pending by default, which is what an install that never
+  /// disconnected Spotify looks like.
+  bool spotifySheetPurgePending = false;
+
   /// What the native side sends on its event channel; nothing unless a test
   /// adds to it.
   final StreamController<Map<String, dynamic>> nativeEvents =
@@ -199,10 +205,15 @@ class AppControllerHarness {
     when(() => platform.undoWindow()).thenAnswer((_) async => undoWindow);
     when(() => platform.tripleTapStatus())
         .thenAnswer((_) async => tripleTapStatus);
+    when(() => platform.spotifySheetPurgePending())
+        .thenAnswer((_) async => spotifySheetPurgePending);
 
     for (final repository in <MockMusicServiceRepository>[spotify, ytmusic]) {
       when(() => repository.getAuthState())
           .thenAnswer((_) async => const SpotifyAuthState.disconnected());
+      // Every sign-in covers every rule unless a test says otherwise (#322).
+      when(() => repository.featuresAwaitingGrant(any()))
+          .thenAnswer((_) async => const <SpotifyFeature>{});
     }
 
     when(() => appLinks.uriLinkStream)

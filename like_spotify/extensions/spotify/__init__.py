@@ -34,11 +34,131 @@ API_BASE = "https://api.spotify.com/v1"
 
 REDIRECT_PORT = 8793
 REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"
-SCOPES = (
-    "user-library-modify user-library-read user-read-playback-state "
-    "playlist-read-private playlist-modify-private playlist-modify-public "
-    "user-follow-modify user-follow-read"
-)
+
+# ── Scopes per feature (#322) ─────────────────────────────────────────
+#
+# Spotify Developer Terms V.3 and Policy I.1.1 allow asking only for what the
+# app needs to run. So a sign-in asks for the like path's scopes plus those of
+# the features that are switched on, and switching a feature on later signs in
+# again for what it adds. This is the one list of Spotify scopes on the
+# desktop half: the hosts say which features are on
+# (`hosts/settings/model.py::spotify_features`), never which scopes they need.
+
+#: The like itself, always asked for.
+LIKE = "like"
+#: The like playlist (`like.destination` playlist/both), archive clean-up and
+#: its discard hotkey, and the best playlist.
+PLAYLISTS = "playlists"
+#: Auto-follow an artist past the threshold.
+FOLLOW_ARTIST = "follow_artist"
+
+FEATURE_SCOPES: dict[str, tuple[str, ...]] = {
+    LIKE: (
+        # PUT/DELETE /me/library (legacy /me/tracks): the like, the discard
+        # hotkey's dislike and the undo.
+        "user-library-modify",
+        # GET /me/library/contains (legacy /me/tracks/contains): whether the
+        # song was saved before, so an undo keeps a save the user made.
+        "user-library-read",
+        # GET /me/player/currently-playing: which song to like.
+        "user-read-playback-state",
+    ),
+    PLAYLISTS: (
+        # GET /me/playlists (found by name), GET /playlists/{id}/tracks.
+        "playlist-read-private",
+        # POST /users/{id}/playlists (created private), POST/DELETE
+        # /playlists/{id}/tracks on a private playlist.
+        "playlist-modify-private",
+        # POST/DELETE /playlists/{id}/tracks on a public playlist.
+        "playlist-modify-public",
+    ),
+    FOLLOW_ARTIST: (
+        # PUT/DELETE /me/library with an artist URI (legacy /me/following):
+        # the follow and its undo.
+        "user-follow-modify",
+        # GET /me/library/contains (legacy /me/following/contains): whether
+        # the artist was followed before, so an undo keeps that follow.
+        "user-follow-read",
+    ),
+}
+
+#: What the user calls each feature, for messages.
+FEATURE_LABELS: dict[str, str] = {
+    LIKE: "Liking",
+    PLAYLISTS: "Playlist actions",
+    FOLLOW_ARTIST: "Follow artist",
+}
+
+
+def _ordered(features) -> list[str]:
+    wanted = set(features)
+    unknown = sorted(wanted - FEATURE_SCOPES.keys())
+    if unknown:
+        raise ValueError(f"unknown Spotify feature {unknown[0]!r}")
+    return [f for f in FEATURE_SCOPES if f in wanted]
+
+
+def _joined_scopes(features) -> str:
+    return " ".join(s for f in _ordered(features) for s in FEATURE_SCOPES[f])
+
+
+def scopes_for(features) -> str:
+    """The `scope` to ask for: the like's plus those of `features`, once
+    each, in declaration order, space-separated as OAuth wants it."""
+    return _joined_scopes({LIKE, *features})
+
+
+def parse_scopes(text: str) -> frozenset[str]:
+    """Read the space-separated `scope` field of a token response."""
+    return frozenset(s for s in str(text).split(" ") if s)
+
+
+def missing_from(granted: frozenset[str] | None, features) -> tuple[str, ...]:
+    """Of `features`, those whose scopes `granted` lacks, in declaration order.
+
+    `granted=None` is a sign-in from before #322 that has not been refreshed
+    since. Those asked for every scope, so nothing is missing and nobody is
+    sent to sign in again.
+    """
+    if granted is None:
+        return ()
+    return tuple(
+        f for f in _ordered(features) if not set(FEATURE_SCOPES[f]) <= granted
+    )
+
+
+def grant_waiting_message(features) -> str:
+    """Shown while Spotify's consent page for `features` is open."""
+    order = _ordered(features)
+    names = " and ".join(FEATURE_LABELS[f] for f in order)
+    scopes = _joined_scopes(order)
+    if len(order) == 1:
+        return (
+            f"{names} needs a Spotify permission this sign-in does not have "
+            f"yet ({scopes}). Approve it on the Spotify page that opens; until "
+            "then it stays off."
+        )
+    return (
+        f"{names} need Spotify permissions this sign-in does not have yet "
+        f"({scopes}). Approve them on the Spotify page that opens; until then "
+        "they stay off."
+    )
+
+
+def grant_declined_message(features, reason: str) -> str:
+    """Why `features` stayed off after a re-authorization did not grant them."""
+    order = _ordered(features)
+    names = " and ".join(FEATURE_LABELS[f] for f in order)
+    scopes = _joined_scopes(order)
+    if len(order) == 1:
+        return (
+            f"{names} stays off: Spotify did not grant the permission it needs "
+            f"({scopes}) — {reason}. Switch it on again to retry."
+        )
+    return (
+        f"{names} stay off: Spotify did not grant the permissions they need "
+        f"({scopes}) — {reason}. Switch them on again to retry."
+    )
 
 # Statuses that mean "this client ID cannot use the generic `/me/library`
 # endpoints", so the entity-specific endpoint they replaced is worth one retry:
@@ -71,8 +191,22 @@ class SpotifyMusicProvider(MusicProvider):
         self._client_id = client_id
         self._token_path = token_path
         self._tokens: dict = _load_tokens(token_path)
+        # #323 — a token file this provider was loaded from, and that is gone
+        # now, was deleted by a disconnect (the CLI or the Settings window,
+        # another process): the copy in memory must not be used, nor
+        # refreshed and written back.
+        self._loaded_from_file = token_path.exists()
         self._lock = threading.Lock()
         self._user_id_cache: str | None = None
+        # Unlike the cache, kept when a disconnect is noticed (#323): a host
+        # whose work was still running then owes that user's sheet rows again.
+        # In memory only.
+        self._served_user_id: str | None = None
+
+    @property
+    def served_user_id(self) -> str | None:
+        """The Spotify user id this provider last answered, if any (#323)."""
+        return self._served_user_id
 
     # ── MusicProvider ─────────────────────────────────────────────────
 
@@ -157,8 +291,28 @@ class SpotifyMusicProvider(MusicProvider):
     def has_tokens(self) -> bool:
         return bool(self._tokens.get("access_token"))
 
-    def authorize(self) -> None:
-        """PKCE flow: open browser, wait for callback, persist tokens."""
+    @property
+    def granted_scopes(self) -> frozenset[str] | None:
+        """The scopes this sign-in holds, or None for one from before #322
+        that has not been refreshed since (it holds the old full set)."""
+        if "scope" not in self._tokens:
+            return None
+        return parse_scopes(self._tokens["scope"])
+
+    def missing_features(self, features) -> tuple[str, ...]:
+        """Of `features`, those this sign-in lacks a scope for. Signed out
+        there is no stored scope, so nothing: the next sign-in asks for them
+        anyway."""
+        return missing_from(self.granted_scopes, features)
+
+    def authorize(self, features=()) -> None:
+        """PKCE flow: open browser, wait for callback, persist tokens.
+
+        Asks for the like's scopes plus those of `features` (#322). The stored
+        sign-in is replaced only when Spotify grants them; declining on the
+        consent page raises `AuthError` and keeps the old one.
+        """
+        requested = scopes_for(features)
         verifier = secrets.token_urlsafe(64)[:96]
         challenge = (
             base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -173,11 +327,11 @@ class SpotifyMusicProvider(MusicProvider):
             "code_challenge_method": "S256",
             "code_challenge": challenge,
             "state": state,
-            "scope": SCOPES,
+            "scope": requested,
         }
         url = f"{AUTH_URL}?{urllib.parse.urlencode(params)}"
 
-        captured: dict[str, str | None] = {"code": None, "state": None}
+        captured: dict[str, str | None] = {"code": None, "state": None, "error": None}
         event = threading.Event()
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -185,6 +339,8 @@ class SpotifyMusicProvider(MusicProvider):
                 qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 captured["code"] = qs.get("code", [None])[0]
                 captured["state"] = qs.get("state", [None])[0]
+                # Spotify's answer to Cancel on the consent page.
+                captured["error"] = qs.get("error", [None])[0]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
@@ -203,6 +359,8 @@ class SpotifyMusicProvider(MusicProvider):
         event.wait(timeout=120)
         server.server_close()
 
+        if captured["error"]:
+            raise AuthError(f"Spotify sign-in was declined ({captured['error']})")
         if not captured["code"]:
             raise AuthError("authorization timed out (120s)")
         if captured["state"] != state:
@@ -221,13 +379,22 @@ class SpotifyMusicProvider(MusicProvider):
         )
         if r.status_code >= 400:
             raise AuthError(f"token exchange failed ({r.status_code}): {r.text}")
-        self._tokens = _augment_tokens(r.json())
+        tokens = _augment_tokens(r.json())
+        # Spotify grants all or nothing, so a response that leaves `scope`
+        # out was granted what was asked for.
+        tokens.setdefault("scope", requested)
+        self._tokens = tokens
         _save_tokens(self._token_path, self._tokens)
+        self._loaded_from_file = True
 
     # ── Internals ─────────────────────────────────────────────────────
 
     def _access_token(self) -> str:
         with self._lock:
+            if self._loaded_from_file and not self._token_path.exists():
+                self._tokens = {}
+                self._user_id_cache = None
+                raise AuthError("Spotify was disconnected; connect it again in Settings")
             if not self._tokens.get("refresh_token") and not self._tokens.get("access_token"):
                 raise AuthError("not authenticated; run `like-current-song --setup` first")
             if time.time() > self._tokens.get("expires_at", 0) - 60:
@@ -255,7 +422,18 @@ class SpotifyMusicProvider(MusicProvider):
         self._tokens["expires_at"] = time.time() + fresh["expires_in"]
         if "refresh_token" in fresh:
             self._tokens["refresh_token"] = fresh["refresh_token"]
-        _save_tokens(self._token_path, self._tokens)
+        # A pre-#322 sign-in learns its real grant here; a response that
+        # leaves `scope` out keeps the stored one.
+        if "scope" in fresh:
+            self._tokens["scope"] = fresh["scope"]
+        try:
+            # Never re-creates the file: a disconnect may have deleted it while
+            # the refresh was on the wire (#323), and the tokens must stay gone.
+            _save_tokens(self._token_path, self._tokens, must_exist=self._loaded_from_file)
+        except FileNotFoundError:
+            self._tokens = {}
+            self._user_id_cache = None
+            raise AuthError("Spotify was disconnected; connect it again in Settings") from None
 
     def _get_currently_playing_sync(self) -> CurrentTrack | None:
         token = self._access_token()
@@ -506,6 +684,7 @@ class SpotifyMusicProvider(MusicProvider):
         uid = r.json().get("id")
         if not uid:
             raise AuthError("/me did not return an id")
+        self._served_user_id = uid
         return uid
 
 
@@ -521,9 +700,18 @@ def _load_tokens(path: Path) -> dict:
         return {}
 
 
-def _save_tokens(path: Path, tokens: dict) -> None:
+def _save_tokens(path: Path, tokens: dict, *, must_exist: bool = False) -> None:
+    """Write *tokens* to *path*. With *must_exist*, only over a file that is
+    still there: opening it for update fails when it is gone, so a deletion
+    that lands first wins (FileNotFoundError)."""
+    data = json.dumps(tokens, indent=2)
+    if must_exist:
+        with path.open("r+", encoding="utf-8") as f:
+            f.write(data)
+            f.truncate()
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(tokens, indent=2), encoding="utf-8")
+    path.write_text(data, encoding="utf-8")
 
 
 def _augment_tokens(payload: dict) -> dict:
