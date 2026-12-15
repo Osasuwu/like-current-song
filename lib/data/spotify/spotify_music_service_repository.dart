@@ -285,28 +285,6 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
   }
 
   @override
-  Future<Set<SpotifyFeature>> featuresAwaitingGrant(RuleConfig config) async {
-    if (!(await _readStoredAuthState()).connected) {
-      return const <SpotifyFeature>{};
-    }
-    return SpotifyFeature.missingFrom(
-      await _tokenStore.readGrantedScopes(),
-      SpotifyFeature.enabledBy(config),
-    );
-  }
-
-  /// Signs in again with the PKCE flow and the same redirect, asking for what
-  /// [config] switches on. A scope only a switched-off feature used is not
-  /// asked for again, so it drops off here.
-  @override
-  Future<void> requestGrant(RuleConfig config) async {
-    final authorizeUri = await beginSpotifyAuthorization(
-      features: SpotifyFeature.enabledBy(config),
-    );
-    await _spotifyClient.launchAuthPage(authorizeUri);
-  }
-
-  @override
   Future<void> disconnect() async {
     final userId = await ensureUserId();
     await _tokenStore.clear();
