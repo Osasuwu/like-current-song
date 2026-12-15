@@ -64,6 +64,51 @@ class SpotifyLikeWorker(
     private var likeToken: String? = null
 
     /**
+     * How many Spotify disconnects had been made when this job began (#323).
+     * WorkManager cannot stop a job that is already running, so a disconnect
+     * meanwhile is told apart by this count moving: [prefs] then drops every
+     * write, and [oweSheetAfterDisconnect] owes the sheet rows again.
+     */
+    private var seenDisconnects = 0L
+
+    /** The counter sheet this job read or wrote, if any. */
+    @Volatile
+    private var sheetUsed: LikeCounter.Target? = null
+
+    override fun doWork(): Result {
+        seenDisconnects = SpotifyDataPurge.disconnects(rawPrefs())
+        return try {
+            runJob()
+        } finally {
+            runCatching { oweSheetAfterDisconnect() }
+        }
+    }
+
+    /**
+     * A disconnect came while this job used the counter sheet: its rows can
+     * be stamped after the disconnect, or land after the deletion read the
+     * sheet, so they are owed again, on the sheet they went to, now that the
+     * job has written all it will.
+     */
+    private fun oweSheetAfterDisconnect() {
+        val sheet = sheetUsed ?: return
+        val raw = rawPrefs()
+        if (SpotifyDataPurge.disconnects(raw) == seenDisconnects) return
+        SpotifyDataPurge.owe(raw, sheet.userId, sheet.spreadsheetId, System.currentTimeMillis())
+        SpotifyDataPurge.schedule(applicationContext)
+    }
+
+    /** Whether Spotify was disconnected since this job began. */
+    private fun disconnectedSinceStart(): Boolean =
+        SpotifyDataPurge.disconnects(rawPrefs()) != seenDisconnects
+
+    /** Notes [target] as used by this job, and answers it. */
+    private fun usingSheet(target: LikeCounter.Target): LikeCounter.Target {
+        sheetUsed = target
+        return target
+    }
+
+    /**
      * Every HTTP call below can throw -- a dropped connection, a truncated
      * body, a non-JSON error page. Unguarded, that killed the whole job: no
      * log line, no failure tone, nothing the user could tell apart from the
@@ -71,7 +116,7 @@ class SpotifyLikeWorker(
      * [currentTrack] resolves at run time, so a job that runs minutes later
      * would like whatever is playing by then. So: report, buzz, give up.
      */
-    override fun doWork(): Result {
+    private fun runJob(): Result {
         pressId = inputData.getString(KEY_PRESS_ID)
         // A background like is an app run too: the local counters past 180
         // days go before anything counts on them (#328). An undo that then
@@ -102,7 +147,15 @@ class SpotifyLikeWorker(
         }
     }
 
-    private fun prefs(): SharedPreferences =
+    /**
+     * The app's prefs as this job writes them: every write is dropped once
+     * Spotify has been disconnected since the job began, so nothing it still
+     * does (a refreshed token, a counter, the user id, a log line) outlives
+     * the deletion (#323).
+     */
+    private fun prefs(): SharedPreferences = SpotifyDataPurge.guarded(rawPrefs(), seenDisconnects)
+
+    private fun rawPrefs(): SharedPreferences =
         applicationContext.getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
 
     /**
@@ -353,7 +406,7 @@ class SpotifyLikeWorker(
             LocalCounters.forgetArtistTrack(prefs, artistId, trackId)
 
         override fun clearArtistTrackRow(sheet: LikeCounter.Target, artistId: String, trackId: String): String? =
-            LikeCounter.clearArtistTrack(prefs, sheet, artistId, trackId)
+            LikeCounter.clearArtistTrack(prefs, usingSheet(sheet), artistId, trackId)
 
         override fun unfollow(artistId: String): ApiResult {
             val t = token()
@@ -372,7 +425,7 @@ class SpotifyLikeWorker(
             LocalCounters.restoreLikedAt(prefs, trackId, previous)
 
         override fun decrementSheetCount(target: LikeCounter.Target, trackId: String): LikeCounter.CountOutcome =
-            LikeCounter.decrement(prefs, target, trackId)
+            LikeCounter.decrement(prefs, usingSheet(target), trackId)
 
         override fun decrementLocalCount(trackId: String) {
             LocalCounters.decrement(prefs, LocalCounters.Kind.TRACK, trackId)
@@ -749,7 +802,7 @@ class SpotifyLikeWorker(
                 // was never there, so every like fell through to the local count and
                 // the user's sheet stayed empty with nothing to say why.
                 getCurrentUserId(prefs, token)
-                return LikeCounter.target(prefs, MusicProvider.SPOTIFY)
+                return LikeCounter.target(prefs, MusicProvider.SPOTIFY)?.let { usingSheet(it) }
             }
 
             override fun incrementSheet(target: LikeCounter.Target) =
@@ -788,7 +841,7 @@ class SpotifyLikeWorker(
         trackId: String,
     ): Int? {
         getCurrentUserId(prefs, token)
-        val target = LikeCounter.target(prefs, MusicProvider.SPOTIFY) ?: return null
+        val target = LikeCounter.target(prefs, MusicProvider.SPOTIFY)?.let { usingSheet(it) } ?: return null
         val outcome = ArtistFollowing.sheetTrackCount(prefs, target, artistId, trackId, ::journal)
         outcome.count?.let { return it }
         log(
@@ -1095,7 +1148,10 @@ class SpotifyLikeWorker(
         result: String = "info",
         httpCode: Int? = null
     ) {
-        BackgroundLog.emit(applicationContext, message, actionType, result, targetId, httpCode)
+        // Buffered through prefs(), so a line written after a disconnect is dropped with the rest.
+        BackgroundLog.emit(applicationContext, message, actionType, result, targetId, httpCode, store = prefs())
+        // Dart deleted its log at the disconnect; a line about this job's track would put an id back.
+        if (disconnectedSinceStart()) return
         val intent = android.content.Intent(AppConstants.ACTION_LOG_EVENT)
             .putExtra(AppConstants.EXTRA_LOG, message)
             .putExtra(AppConstants.EXTRA_LOG_ACTION_TYPE, actionType)
@@ -1165,6 +1221,15 @@ class SpotifyLikeWorker(
         fun enqueueUndo(context: Context, pressId: String) {
             val data = workDataOf(KEY_MODE to MODE_UNDO, KEY_PRESS_ID to pressId)
             enqueue(context, data, ExistingWorkPolicy.APPEND_OR_REPLACE)
+        }
+
+        /**
+         * Drops a queued job and marks a running one stopped: a Spotify disconnect
+         * stops all processing (#323). A job already in [doWork] runs on regardless;
+         * its writes are dropped by [prefs] instead.
+         */
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
         }
 
         private fun enqueue(context: Context, data: Data, policy: ExistingWorkPolicy) {

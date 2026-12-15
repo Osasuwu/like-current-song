@@ -232,4 +232,17 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_keyPromotedTracks, promoted.toList());
   }
+
+  @override
+  Future<void> forgetSpotifyData() async {
+    final kept = (await loadPendingLikes())
+        .where((like) => like.providerId != PendingLike.spotifyProviderId)
+        .toList(growable: false);
+    await savePendingLikes(kept);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyPromotedTracks);
+    // Emptied rather than removed: an existing key is what tells
+    // `_hasPriorUsage` this install was used before.
+    await clearLogs();
+  }
 }

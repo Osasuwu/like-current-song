@@ -94,6 +94,19 @@ abstract class PlatformServiceRepository {
   /// a second account's likes are filed under the first account's name.
   Future<void> clearSpotifyUserId();
 
+  /// Deletes every record the native side keeps that holds a Spotify id, and
+  /// queues the deletion of the user's rows on the counter sheet (#323,
+  /// Terms V.8). [userId] is the signed-in account when Dart knows it; the
+  /// native side falls back on the id it cached. Answers whether that sheet
+  /// deletion is pending: it runs once the sheet answers, and is retried
+  /// until it does.
+  Future<bool> purgeSpotifyData({String? userId});
+
+  /// Whether a Spotify disconnect's counter-sheet deletion is still waiting
+  /// for the sheet to answer (#323). A native half that cannot say answers
+  /// false.
+  Future<bool> spotifySheetPurgePending();
+
   /// Hands YouTube Music's Google tokens to the native side, which uses and
   /// refreshes them in the background (writing refreshed tokens back itself).
   Future<void> syncYouTubeMusicTokens({

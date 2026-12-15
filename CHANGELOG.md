@@ -34,6 +34,20 @@ you sign in from its Settings window.
   its last like, where the phone knows it). Which artists were auto-followed
   and which tracks were promoted is kept, so an artist you unfollowed is not
   followed again (#328).
+- Android: disconnecting Spotify now deletes your Spotify data, as the
+  Spotify Developer Terms in force from 2027-01-07 require within 5 days
+  (V.8) (#323). On the phone it goes at once: tokens, user id, like counters,
+  the artist-track set, followed-artist and promoted-track records, the undo
+  journal, cached playlist ids, queued Spotify likes and the in-app log.
+  YouTube Music's records stay. Your rows on the shared counter sheet (both
+  tabs) are cleared to their date as soon as the sheet answers; until then
+  Connected services shows the deletion as pending, and it is retried at
+  least daily. The rows are cleared on the sheet that was set up when you
+  disconnected, even if you change or remove it in the settings afterwards; a
+  sheet since deleted took the rows with it, and with no sheet set up there is
+  nothing to clear. A queued background Spotify like is cancelled, and one
+  already running writes nothing more on the phone; anything it wrote to the
+  sheet is cleared as well.
 - **Android: Spotify is asked only for the permissions the switched-on features
   use (#322).** A fresh sign-in with every extra action off asks for what
   liking needs (`user-read-playback-state`, `user-library-modify`,

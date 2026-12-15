@@ -148,6 +148,7 @@ class AppController extends StateNotifier<AppState> {
           _platformServiceRepository.events().listen(_onNativeEvent);
       // After subscribing, so a window that opens in between is not missed.
       await refreshUndoWindow();
+      await refreshSpotifyDataDeletion();
       _linkSub ??= _appLinks.uriLinkStream.listen(_onIncomingLink);
       _connectivitySub ??= Connectivity()
           .onConnectivityChanged
@@ -397,6 +398,8 @@ class AppController extends StateNotifier<AppState> {
       clearError: true,
     );
     await refreshConnectedProviders();
+    // A Spotify disconnect may leave the counter sheet's rows pending (#323).
+    await refreshSpotifyDataDeletion();
     await addLog(
       actionType: 'service_disconnect',
       result: LogResult.success,
@@ -573,6 +576,19 @@ class AppController extends StateNotifier<AppState> {
         message: 'Notification access is off — the trigger cannot see '
             'pause/play, so it will never fire',
       );
+    }
+  }
+
+  /// Re-reads whether a Spotify disconnect's counter-sheet deletion is still
+  /// pending (#323). A failed read leaves the last answer in place.
+  Future<void> refreshSpotifyDataDeletion() async {
+    try {
+      final pending =
+          await _platformServiceRepository.spotifySheetPurgePending();
+      if (!mounted) return;
+      state = state.copyWith(spotifySheetDeletionPending: pending);
+    } catch (_) {
+      // The flag only informs; nothing else depends on it.
     }
   }
 

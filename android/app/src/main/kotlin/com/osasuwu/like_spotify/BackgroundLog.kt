@@ -1,6 +1,7 @@
 package com.osasuwu.like_spotify
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,6 +62,9 @@ object BackgroundLog {
         result: String,
         targetId: String? = null,
         httpCode: Int? = null,
+        // Where the line is buffered; the app's prefs when null. A Spotify like
+        // job passes the prefs it writes through, so a disconnect drops it (#323).
+        store: SharedPreferences? = null,
     ) {
         val line = format(message, actionType, result, targetId, httpCode)
         // Warn for anything the user would call a failure, info otherwise: it
@@ -70,7 +74,9 @@ object BackgroundLog {
         if (context == null || FlutterAttachment.attached) return
         // Nothing here is worth crashing a like over.
         runCatching {
-            persist(context, encodeEntry(System.currentTimeMillis(), message, actionType, result, targetId, httpCode))
+            val prefs = store ?: context.applicationContext
+                .getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
+            persist(prefs, encodeEntry(System.currentTimeMillis(), message, actionType, result, targetId, httpCode))
         }
     }
 
@@ -134,9 +140,7 @@ object BackgroundLog {
     }
 
     @Synchronized
-    private fun persist(context: Context, entry: JSONObject) {
-        val prefs = context.applicationContext
-            .getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
+    private fun persist(prefs: SharedPreferences, entry: JSONObject) {
         val next = appendBounded(
             prefs.getString(AppConstants.KEY_BACKGROUND_LOG, null),
             entry,
