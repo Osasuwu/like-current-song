@@ -912,3 +912,15 @@ because packed executables trip antivirus heuristics.
   have a second use case in hand).
 - Issues drive scope; the design lives in issue bodies. Decisions live
   in commit messages and the design docs under `docs/design/`.
+- **No real Spotify data in AI tools.** From 2027-01-07 Spotify's Developer
+  Terms (IV.4) allow an AI-assisted development tool to receive only
+  Spotify's documentation, sample material and API definitions. This repo is
+  written with Claude Code and every PR is read by an AI reviewer, so no real
+  Spotify user data goes into a session, an issue, a PR, a commit or a test:
+  no IDs from a real account (tracks, artists, playlists, users), no tokens,
+  no counter-sheet contents, nothing from `~/.like_spotify/`, `logs/` or a
+  device's logcat. Use synthetic IDs that are visibly made up (`trk-42`,
+  `SyntheticTrackId000001`), and swap real IDs out of a log before you paste
+  it. The same applies to any AI tool you use on your own contribution. The
+  tools this repo uses, and their data settings, are listed in
+  [docs/reference/ai-tools.md](docs/reference/ai-tools.md).
