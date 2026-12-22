@@ -112,6 +112,19 @@ you sign in from its Settings window.
   why. The granted set is kept in `spotify_token.json`; a sign-in from an
   earlier version keeps working with no new sign-in.
 
+### Fixed
+
+- **Android and desktop: when Spotify ends your sign-in, the app says so and
+  asks you to sign in again (#344).** Since July 2026 Spotify ends every
+  sign-in six months after it was made. Android went on showing "Spotify
+  connected: Yes" while every like failed as "no currently playing track", and
+  the desktop showed the token server's raw error. Now the main screen,
+  *Connected services* and the listener's notification on Android, and the
+  tray notification and the Settings window on desktop, say what happened and
+  how to sign in again. Your like counts are kept: only a disconnect deletes
+  them. A token another part of the app has just renewed is no longer taken
+  for an ended sign-in.
+
 ## [1.6.0] - 2026-12-03
 
 Desktop hotkeys that no longer go dead after hours of running, a Restart

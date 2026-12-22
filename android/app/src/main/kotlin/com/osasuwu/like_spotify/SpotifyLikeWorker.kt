@@ -131,6 +131,11 @@ class SpotifyLikeWorker(
         if (inputData.getString(KEY_MODE) == MODE_UNDO) return runUndoJob()
         return try {
             runLike()
+        } catch (_: SpotifySignIn.EndedException) {
+            // Nothing broke: only the user can sign in again, so the line says
+            // that and not which step stopped (#344).
+            reportSignInEnded()
+            Result.success()
         } catch (t: Throwable) {
             // Guarded in turn: a tone generator that throws on some OEM would
             // otherwise put us right back where we started.
@@ -161,6 +166,13 @@ class SpotifyLikeWorker(
      */
     private fun prefs(): SharedPreferences = SpotifyDataPurge.guarded(rawPrefs(), seenDisconnects)
 
+    /** Tells the user to sign in again: the log, the tone, the listener's notification. */
+    private fun reportSignInEnded() {
+        runCatching { log(SpotifySignIn.MESSAGE, actionType = SpotifySignIn.ACTION_TYPE, result = "failure") }
+        runCatching { playFeedbackTone(success = false) }
+        runCatching { MediaButtonForegroundService.notifyListenerStateChanged(applicationContext) }
+    }
+
     private fun rawPrefs(): SharedPreferences =
         applicationContext.getSharedPreferences(AppConstants.PREFS, Context.MODE_PRIVATE)
 
@@ -180,7 +192,7 @@ class SpotifyLikeWorker(
         }
         stage = LikeJobStage.REFRESHING_TOKEN
         log("Token expires in ${expiresAt - nowSec}s, refreshing...")
-        val refreshed = refreshAccessToken(refreshToken, clientId)
+        val refreshed = refreshOrEnd(prefs, refreshToken, clientId)
         if (refreshed == null || refreshed.accessToken.isBlank()) return accessToken
         val editor = prefs.edit()
             .putString(AppConstants.KEY_SPOTIFY_ACCESS_TOKEN, refreshed.accessToken)
@@ -193,6 +205,24 @@ class SpotifyLikeWorker(
         editor.apply()
         return refreshed.accessToken
     }
+
+    /**
+     * [refreshAccessToken], settling what a refused refresh token means
+     * (#344): the tokens Dart stored meanwhile are used when there are any,
+     * and otherwise the sign-in is over, which this throws as
+     * [SpotifySignIn.EndedException].
+     */
+    private fun refreshOrEnd(prefs: SharedPreferences, refreshToken: String, clientId: String): RefreshedToken? =
+        try {
+            refreshAccessToken(refreshToken, clientId)
+        } catch (_: SpotifySignIn.RefusedException) {
+            val newer = SpotifySignIn.newerAccessToken(prefs, refreshToken)
+            if (newer == null) {
+                SpotifySignIn.end(prefs)
+                throw SpotifySignIn.EndedException()
+            }
+            RefreshedToken(accessToken = newer, refreshToken = null, expiresInSec = null)
+        }
 
     private fun runLike(): Result {
         // The service the trigger resolved to, carried from enqueue time: the
@@ -211,6 +241,7 @@ class SpotifyLikeWorker(
         val prefs = prefs()
         var accessToken = accessToken(prefs)
         if (accessToken.isNullOrBlank()) {
+            if (SpotifySignIn.hasEnded(prefs)) throw SpotifySignIn.EndedException()
             log("Like skipped: Spotify access token missing", actionType = "like_track", result = "failure")
             playFeedbackTone(success = false)
             return Result.success()
@@ -223,7 +254,7 @@ class SpotifyLikeWorker(
         var track = currentTrack(accessToken)
         if (track == null && !refreshToken.isNullOrBlank() && !clientId.isNullOrBlank()) {
             // 401 retry
-            val refreshed = refreshAccessToken(refreshToken, clientId)
+            val refreshed = refreshOrEnd(prefs, refreshToken, clientId)
             if (refreshed != null && refreshed.accessToken.isNotBlank()) {
                 accessToken = refreshed.accessToken
                 prefs.edit()
@@ -1102,7 +1133,11 @@ class SpotifyLikeWorker(
         OutputStreamWriter(connection.outputStream).use { it.write(body) }
 
         val statusCode = connection.responseCode
-        if (statusCode !in 200..299) return null
+        if (statusCode !in 200..299) {
+            val error = runCatching { connection.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            if (SpotifySignIn.isRefusal(statusCode, error)) throw SpotifySignIn.RefusedException()
+            return null
+        }
         val payload = readBody(connection) ?: return null
         val json = JSONObject(payload)
         val access = json.optString("access_token")

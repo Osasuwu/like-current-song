@@ -212,6 +212,7 @@ void main() {
     test('nobody signed in waits for nothing: the sign-in will ask', () async {
       granted = SpotifyFeature.parseScopes(likeScopes);
       when(() => tokens.readRefreshToken()).thenAnswer((_) async => null);
+      when(() => tokens.readSignInEnded()).thenAnswer((_) async => false);
 
       expect(await repo.featuresAwaitingGrant(followOn), isEmpty);
     });

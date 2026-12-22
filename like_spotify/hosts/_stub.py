@@ -82,8 +82,10 @@ def _resolved_provider_or_hint():
         return None, 2, cfg
 
     if not provider.has_tokens:
+        ended = getattr(provider, "sign_in_ended", False)
         _common.msgbox(
-            "Not authenticated. Run:\n\n    like-current-song --setup\n",
+            (f"{_common.SIGN_IN_ENDED_REASON.capitalize()}.\n\n" if ended else "")
+            + "Not authenticated. Run:\n\n    like-current-song --setup\n",
             title="Like Current Song — auth required",
         )
         return None, 2, cfg

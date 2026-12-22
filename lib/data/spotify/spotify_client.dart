@@ -169,6 +169,10 @@ class SpotifyClient {
     ).timeout(_timeout);
 
     if (response.statusCode < 200 || response.statusCode > 299) {
+      if (response.statusCode == 400 &&
+          _oauthError(response.body) == 'invalid_grant') {
+        throw SpotifyRefreshRefusedException();
+      }
       throw SpotifyApiException(response.statusCode, 'Spotify token refresh failed');
     }
 
@@ -179,6 +183,17 @@ class SpotifyClient {
       expiresInSec: json['expires_in'] as int,
       scope: json['scope'] as String?,
     );
+  }
+
+  /// The OAuth `error` code of a refused token request, if it has one.
+  static String? _oauthError(String body) {
+    try {
+      final json = jsonDecode(body);
+      final error = json is Map<String, dynamic> ? json['error'] : null;
+      return error is String ? error : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   Future<String?> currentTrackId(String accessToken) async {
@@ -542,6 +557,14 @@ class SpotifyApiException implements MusicServiceHttpException {
   SpotifyApiException(this.statusCode, this.message);
   @override
   String toString() => 'SpotifyApiException($statusCode): $message';
+}
+
+/// Spotify answered a refresh with `invalid_grant`: the refresh token is no
+/// longer good. Either a newer one has replaced it, or the sign-in is over,
+/// six months after it was made or once the user removed the app's access
+/// (#344). A retry with the same token cannot work.
+class SpotifyRefreshRefusedException extends SpotifyApiException {
+  SpotifyRefreshRefusedException() : super(400, 'the refresh token was refused');
 }
 
 /// Thrown when Spotify returns 401, signaling the caller should refresh and retry.

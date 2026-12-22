@@ -104,7 +104,36 @@ class MainActivity : FlutterActivity(), EventChannel.StreamHandler {
 						.putString(AppConstants.KEY_SPOTIFY_REFRESH_TOKEN, refreshToken)
 						.putLong(AppConstants.KEY_SPOTIFY_EXPIRES_AT, expiresAt)
 						.putString(AppConstants.KEY_SPOTIFY_CLIENT_ID, clientId)
+						// Working tokens: whatever sign-in ended, this one has not (#344).
+						.remove(AppConstants.KEY_SPOTIFY_SIGN_IN_ENDED)
 						.apply()
+					MediaButtonForegroundService.notifyListenerStateChanged(applicationContext)
+					result.success(true)
+				}
+
+				// The background half's Spotify tokens, null with no sign-in. Dart
+				// asks when Spotify refuses its own: a background refresh may have
+				// replaced them since (#344).
+				"readSpotifyTokens" -> {
+					val accessToken = prefs().getString(AppConstants.KEY_SPOTIFY_ACCESS_TOKEN, null)
+					val refreshToken = prefs().getString(AppConstants.KEY_SPOTIFY_REFRESH_TOKEN, null)
+					if (accessToken.isNullOrBlank() || refreshToken.isNullOrBlank()) {
+						result.success(null)
+					} else {
+						result.success(
+							mapOf(
+								"accessToken" to accessToken,
+								"refreshToken" to refreshToken,
+								"expiresAtEpochSec" to prefs().getLong(AppConstants.KEY_SPOTIFY_EXPIRES_AT, 0L),
+							)
+						)
+					}
+				}
+
+				// Spotify ended the sign-in, as Dart found out (#344).
+				"endSpotifySignIn" -> {
+					SpotifySignIn.end(prefs())
+					MediaButtonForegroundService.notifyListenerStateChanged(applicationContext)
 					result.success(true)
 				}
 

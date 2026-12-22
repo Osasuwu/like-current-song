@@ -201,6 +201,42 @@ void main() {
       });
     });
 
+    group('refreshToken', () {
+      Future<void> refresh(int status, String body) {
+        when(() => mockHttpClient.post(
+              any(),
+              headers: any(named: 'headers'),
+              body: any(named: 'body'),
+            )).thenAnswer((_) async => http.Response(body, status));
+        return client.refreshToken(refreshToken: 'r', clientId: 'client_id');
+      }
+
+      test('tells a refused refresh token (#344) from every other failure',
+          () async {
+        await expectLater(
+          refresh(400, '{"error":"invalid_grant"}'),
+          throwsA(isA<SpotifyRefreshRefusedException>()),
+        );
+        for (final (status, body) in <(int, String)>[
+          (400, '{"error":"invalid_client"}'),
+          (400, 'not json'),
+          (503, '{"error":"invalid_grant"}'),
+        ]) {
+          await expectLater(
+            refresh(status, body),
+            throwsA(
+              isA<SpotifyApiException>().having(
+                (e) => e is SpotifyRefreshRefusedException,
+                'is a refusal',
+                isFalse,
+              ),
+            ),
+            reason: '$status $body',
+          );
+        }
+      });
+    });
+
     group('exchangeCode', () {
       test('successfully exchanges code for token on 200 response', () async {
         final responseBody =
