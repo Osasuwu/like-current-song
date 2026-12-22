@@ -6,6 +6,8 @@ import '../../core/app_constants.dart';
 import '../../domain/entities/app_log.dart';
 import '../../domain/entities/like_destination.dart';
 import '../../domain/entities/like_result.dart';
+import '../../domain/entities/music_provider.dart';
+import '../../domain/entities/music_service_exceptions.dart';
 import '../../domain/entities/pending_like.dart';
 import '../../domain/entities/rule_config.dart';
 import '../../domain/entities/spotify_auth_state.dart';
@@ -17,6 +19,7 @@ import '../../domain/repositories/platform_service_repository.dart';
 import '../../domain/repositories/settings_repository.dart';
 import 'spotify_client.dart';
 import 'spotify_disconnect_guard.dart';
+import 'spotify_models.dart';
 import 'spotify_playlist_service.dart';
 import 'spotify_token_store.dart';
 
@@ -76,6 +79,8 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
 
     try {
       return await _refreshAuthState(state);
+    } on MusicServiceSignInEndedException {
+      return const SpotifyAuthState.ended();
     } catch (error, stackTrace) {
       debugPrint('Spotify token refresh skipped in getAuthState: $error\n$stackTrace');
       return state;
@@ -88,7 +93,9 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     final expiry = await _tokenStore.readExpiryEpochSec();
 
     if (refresh == null || refresh.isEmpty || expiry == null) {
-      return const SpotifyAuthState.disconnected();
+      return await _tokenStore.readSignInEnded()
+          ? const SpotifyAuthState.ended()
+          : const SpotifyAuthState.disconnected();
     }
 
     return SpotifyAuthState(
@@ -119,10 +126,15 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     }
 
     final clientId = await _requireClientId();
-    final refreshed = await _spotifyClient.refreshToken(
-      refreshToken: refresh,
-      clientId: clientId,
-    );
+    final SpotifyTokenResponse refreshed;
+    try {
+      refreshed = await _spotifyClient.refreshToken(
+        refreshToken: refresh,
+        clientId: clientId,
+      );
+    } on SpotifyRefreshRefusedException {
+      return _settleRefusedRefresh(refresh);
+    }
     final expiresAt = DateTime.now().toUtc().add(Duration(seconds: refreshed.expiresInSec));
     final expiresAtEpochSec = expiresAt.millisecondsSinceEpoch ~/ 1000;
 
@@ -153,9 +165,40 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     );
   }
 
+  /// Spotify says the refresh token [refused] is no longer good (#344).
+  ///
+  /// The background half refreshes too, and Spotify can hand out a new refresh
+  /// token each time, so its tokens may be the ones that replaced [refused]:
+  /// then they are taken over. Otherwise the sign-in is over. Its tokens go on
+  /// both halves and nothing else does: the user asked for no disconnect.
+  Future<SpotifyAuthState> _settleRefusedRefresh(String refused) async {
+    final native = await _platformServiceRepository.readSpotifyTokens();
+    if (native != null && native.refreshToken != refused) {
+      await _tokenStore.save(
+        accessToken: native.accessToken,
+        refreshToken: native.refreshToken,
+        expiresAtEpochSec: native.expiresAtEpochSec,
+      );
+      final state = await _readStoredAuthState();
+      // Ends: a second refusal is of the token just taken over.
+      return _shouldRefresh(state) ? _refreshAuthState(state) : state;
+    }
+    await _tokenStore.markSignInEnded();
+    try {
+      await _platformServiceRepository.endSpotifySignIn();
+    } catch (error) {
+      // Its own next refresh is refused as well, and settles it there.
+      debugPrint('Could not end the native Spotify sign-in: $error');
+    }
+    throw const MusicServiceSignInEndedException(MusicProvider.spotify);
+  }
+
   Future<String> _ensureAccessToken() async {
     await refreshIfNeeded();
     final state = await _readStoredAuthState();
+    if (state.signInEnded) {
+      throw const MusicServiceSignInEndedException(MusicProvider.spotify);
+    }
     final token = state.accessToken;
     if (token == null || token.isEmpty) {
       throw Exception('Service is disconnected');
@@ -396,6 +439,7 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
         return LikeResult(
           trackId: trackInfo.trackId,
           trackName: trackInfo.trackName,
+          trackUrl: trackInfo.trackUrl,
           trackLiked: false,
           skippedCooldown: true,
           trackLikeCount: await _likeCountRepository.getTrackLikeCount(trackInfo.trackId),
@@ -526,6 +570,7 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     return LikeResult(
       trackId: trackInfo.trackId,
       trackName: trackInfo.trackName,
+      trackUrl: trackInfo.trackUrl,
       trackLiked: true,
       removedFromArchive: removedFromArchive,
       addedToBest: addedToBest,

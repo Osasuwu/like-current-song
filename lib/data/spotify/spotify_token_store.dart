@@ -14,6 +14,7 @@ class SpotifyTokenStore {
   static const _keyExpiryEpoch = 'spotify_expiry_epoch';
   static const _keyClientId = 'spotify_client_id';
   static const _keyGrantedScopes = 'spotify_granted_scopes';
+  static const _keySignInEnded = 'spotify_sign_in_ended';
 
   final FlutterSecureStorage _storage;
 
@@ -27,7 +28,22 @@ class SpotifyTokenStore {
     await _write(_keyAccess, accessToken);
     await _write(_keyRefresh, refreshToken);
     await _write(_keyExpiryEpoch, expiresAtEpochSec.toString());
+    // Working tokens: whatever sign-in ended, this one has not.
+    if (SpotifyDisconnectGuard.allowsWrites) {
+      await _storage.delete(key: _keySignInEnded);
+    }
   }
+
+  /// Spotify ended the sign-in (#344): the tokens go, and [readSignInEnded]
+  /// says why there are none until the next [save] or [clear].
+  Future<void> markSignInEnded() async {
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
+    await clear();
+    await _write(_keySignInEnded, 'true');
+  }
+
+  Future<bool> readSignInEnded() async =>
+      await _storage.read(key: _keySignInEnded) == 'true';
 
   /// A refresh still running when Spotify was disconnected writes nothing
   /// back (#340): checked before each key, since the disconnect can land
@@ -64,6 +80,7 @@ class SpotifyTokenStore {
     await _storage.delete(key: _keyRefresh);
     await _storage.delete(key: _keyExpiryEpoch);
     await _storage.delete(key: _keyGrantedScopes);
+    await _storage.delete(key: _keySignInEnded);
   }
 
   /// The Spotify app's client ID, typed into *Connected services*. PKCE means

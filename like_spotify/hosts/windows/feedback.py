@@ -7,14 +7,20 @@ bitmaps and the PCM tone synthesis played through `winsound.PlaySound`.
 
 from __future__ import annotations
 
+import logging
 import math
 import struct
 import threading
 import time
+import webbrowser
 from array import array
 from collections.abc import Callable
 
+from like_spotify.core.types import TrackLink
+
 from .. import _common
+
+logger = logging.getLogger(__name__)
 
 # ── Tray icon + feedback ───────────────────────────────────────────────
 
@@ -184,6 +190,56 @@ def _play_tone(data: bytes) -> None:
     winsound.PlaySound(data, winsound.SND_MEMORY)
 
 
+# What the shell sends to the icon's window when the notification itself is
+# clicked (`shellapi.h`, WM_USER + 5).
+_NIN_BALLOONUSERCLICK = 0x0405
+
+# `szInfo` holds 256 UTF-16 units with its terminator. ctypes refuses a longer
+# text outright, and the user would get no notification at all.
+_BALLOON_UNITS = 255
+
+
+def _utf16_units(text: str) -> int:
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _balloon_text(message: str, ending: str = "") -> str:
+    """`message`, then `ending` on a line of its own, cut to what a balloon
+    holds. The cut comes out of `message`: the ending always survives."""
+    tail = f"\n{ending}" if ending else ""
+    room = _BALLOON_UNITS - _utf16_units(tail)
+    if _utf16_units(message) > room:
+        while _utf16_units(message) > room - 1:
+            message = message[:-1]
+        message += "…"
+    return message + tail
+
+
+def _on_balloon_click(icon, action: Callable[[], None]) -> bool:
+    """Have a click on `icon`'s notification run `action`; False if it can't.
+
+    pystray hands the shell's messages to `_on_notify` and ignores this one,
+    and has no public hook for it. So its handler is wrapped in place, and an
+    icon that is built differently is left alone.
+    """
+    try:
+        handlers = icon._message_handlers
+        original = icon._on_notify
+        code = next(c for c, handler in handlers.items() if handler == original)
+    except (AttributeError, StopIteration):
+        logger.info("tray: this pystray gives no way to hear a notification click")
+        return False
+
+    def on_notify(wparam, lparam):
+        if lparam == _NIN_BALLOONUSERCLICK:
+            action()
+            return None
+        return original(wparam, lparam)
+
+    handlers[code] = on_notify
+    return True
+
+
 class TrayFeedback:
     """Owns the tray icon + flash / beep / balloon feedback."""
 
@@ -193,6 +249,7 @@ class TrayFeedback:
         volume: float = _common.DEFAULT_FEEDBACK_VOLUME,
         *,
         player: Callable[[bytes], None] = _play_tone,
+        opener: Callable[[str], object] = webbrowser.open,
     ) -> None:
         self._hotkey = hotkey
         self._icon_default = _make_logo_icon()
@@ -201,24 +258,56 @@ class TrayFeedback:
         self._icon = None  # set in run()
         self._tones = _synth_tones(volume)
         self._player = player
+        self._opener = opener
+        # The page behind the notification on screen; None when the last one
+        # named no track.
+        self._link: TrackLink | None = None
+        self._click_opens = False
 
     def attach(self, icon) -> None:
         self._icon = icon
+        self._click_opens = _on_balloon_click(icon, self._open_link)
+
+    def _open_link(self) -> None:
+        link = self._link
+        if link is None:
+            return
+        # Off the tray's message loop: starting a browser can take seconds.
+        threading.Thread(target=self._opener, args=(link.url,), daemon=True).start()
+
+    def _link_line(self, link: TrackLink | None) -> str:
+        """How the notification offers `link`: a click, or the address itself
+        where a click cannot be heard."""
+        if link is None:
+            return ""
+        if self._click_opens:
+            return f"{link.text}: click here"
+        return f"{link.text}: {link.url}"
 
     def set_volume(self, volume: float) -> None:
         """Re-synthesize the tones — the tray applies a settings save live."""
         self._tones = _synth_tones(volume)
 
     def __call__(
-        self, success: bool, title: str, message: str, *, kind: str = "like"
+        self,
+        success: bool,
+        title: str,
+        message: str,
+        *,
+        kind: str = "like",
+        link: TrackLink | None = None,
     ) -> None:
         threading.Thread(
             target=self._beep, args=(success, kind), daemon=True
         ).start()
         threading.Thread(target=self._flash, args=(success,), daemon=True).start()
+        self._link = link
         if self._icon is not None:
             try:
-                self._icon.notify(message or title, "Like Current Song")
+                self._icon.notify(
+                    _balloon_text(message or title, self._link_line(link)),
+                    "Like Current Song",
+                )
             except Exception:
                 pass
 

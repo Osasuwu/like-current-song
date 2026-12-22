@@ -266,6 +266,31 @@ class AndroidPlatformServiceRepository implements PlatformServiceRepository {
   }
 
   @override
+  Future<NativeSpotifyTokens?> readSpotifyTokens() async {
+    try {
+      final tokens = await _methodChannel
+          .invokeMapMethod<String, dynamic>('readSpotifyTokens');
+      if (tokens == null) return null;
+      return (
+        accessToken: tokens['accessToken'] as String,
+        refreshToken: tokens['refreshToken'] as String,
+        expiresAtEpochSec: tokens['expiresAtEpochSec'] as int,
+      );
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> endSpotifySignIn() async {
+    // The disconnect that came meanwhile has already dropped the tokens (#340).
+    if (!SpotifyDisconnectGuard.allowsWrites) return;
+    await _methodChannel.invokeMethod<void>('endSpotifySignIn');
+  }
+
+  @override
   Future<void> clearSpotifyUserId() async {
     await _methodChannel.invokeMethod<void>('clearSpotifyUserId');
   }

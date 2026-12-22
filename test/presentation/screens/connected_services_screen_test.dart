@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +11,7 @@ import 'package:like_spotify_mobile_app/presentation/screens/connected_services_
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/app_controller_harness.dart';
+import '../../helpers/launched_urls.dart';
 
 void main() {
   setUpAll(() {
@@ -47,25 +47,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-  }
-
-  /// The URLs handed to url_launcher, in tap order. On the test host the
-  /// plugin is the plain method channel, so this sees exactly the URL a
-  /// device would be asked to open.
-  List<String> captureLaunchedUrls() {
-    const channel = MethodChannel('plugins.flutter.io/url_launcher');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final launched = <String>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'launch') {
-        final args = call.arguments as Map<Object?, Object?>;
-        launched.add(args['url']! as String);
-      }
-      return true;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    return launched;
   }
 
   /// The service picker. `null` is the Automatic segment — the absence of an
@@ -118,6 +99,20 @@ void main() {
       <String>['Spotify', 'YouTube Music'],
     );
     expect(picker(tester).selected, <MusicProvider?>{MusicProvider.spotify});
+  });
+
+  testWidgets('says when Spotify itself ended the sign-in (#344)',
+      (tester) async {
+    final harness = AppControllerHarness();
+    await pumpScreen(tester, harness);
+    expect(find.byKey(const Key('sign-in-ended')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    when(() => harness.spotify.getAuthState())
+        .thenAnswer((_) async => const SpotifyAuthState.ended());
+    await pumpScreen(tester, harness);
+
+    expect(find.byKey(const Key('sign-in-ended')), findsOneWidget);
   });
 
   group('a Spotify disconnect pending on the sheet (#323)', () {

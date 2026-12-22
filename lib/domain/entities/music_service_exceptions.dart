@@ -18,3 +18,12 @@ class MusicServiceNotConnectedException implements Exception {
   @override
   String toString() => '${provider.displayName} not connected';
 }
+
+/// The service ended the sign-in itself, so nothing was sent; the user has to
+/// sign in again (#344).
+class MusicServiceSignInEndedException extends MusicServiceNotConnectedException {
+  const MusicServiceSignInEndedException(super.provider);
+
+  @override
+  String toString() => '${provider.displayName} has ended your sign-in';
+}

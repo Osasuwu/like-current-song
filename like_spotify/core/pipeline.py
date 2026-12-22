@@ -14,7 +14,7 @@ from .music_provider import (
     UnlikeCapableProvider,
 )
 from .storage import Storage
-from .types import CurrentTrack, LikeContext
+from .types import CurrentTrack, LikeContext, TrackLink
 
 NATIVE = "native"
 PLAYLIST = "playlist"
@@ -28,10 +28,19 @@ class FeedbackFn(Protocol):
     or whatever a future flow needs. Callers that don't care omit `kind`;
     feedback impls default it to "like", so the 3-arg call stays valid
     everywhere. A Protocol (not `Callable[..., None]`) so mypy/pyright still
-    catch mismatched argument types at the call site."""
+    catch mismatched argument types at the call site.
+
+    `link` is the named track's page on its service, to be shown with the
+    message (#343). It is passed only when the track has one."""
 
     def __call__(
-        self, success: bool, title: str, message: str, *, kind: str = "like"
+        self,
+        success: bool,
+        title: str,
+        message: str,
+        *,
+        kind: str = "like",
+        link: TrackLink | None = None,
     ) -> None: ...
 
 logger = logging.getLogger(__name__)
@@ -214,7 +223,7 @@ class Pipeline:
         try:
             track = await self._provider.get_currently_playing()
         except Exception as e:
-            self._feedback(False, "Error", f"Could not read playback: {e}")
+            self._feedback(False, "Error", _playback_problem(e))
             return
 
         if track is None:
@@ -239,6 +248,7 @@ class Pipeline:
                     False,
                     f"Skipped by {type(action).__name__}",
                     _display(ctx.track),
+                    **_link(ctx.track),
                 )
                 return
 
@@ -332,7 +342,7 @@ class Pipeline:
         if like_problem is not None:
             title = f"{title} — {like_problem.title_suffix}"
             message = f"{message}\n{like_problem.detail}"
-        self._feedback(True, title, message)
+        self._feedback(True, title, message, **_link(ctx.track))
 
     async def _already_there(self, track: CurrentTrack) -> bool:
         """Has this track been liked before, in the sense the user configured?
@@ -477,13 +487,19 @@ class Pipeline:
 
         display = _display(ctx.track)
         if not failed:
-            self._feedback(True, "Undone", display, kind="undo")
+            self._feedback(
+                True, "Undone", display, kind="undo", **_link(ctx.track)
+            )
             return
         summary = f"Undo incomplete — {_and(failed)}"
         # The tray balloon shows the message and drops the title, so the
         # failed legs are named in both.
         self._feedback(
-            False, summary, "\n".join([display, summary, *reasons]), kind="undo"
+            False,
+            summary,
+            "\n".join([display, summary, *reasons]),
+            kind="undo",
+            **_link(ctx.track),
         )
 
     async def _run_like_legs(
@@ -675,7 +691,7 @@ class DiscardPipeline:
             track = await self._provider.get_currently_playing()
         except Exception as e:
             self._feedback(
-                False, "Error", f"Could not read playback: {e}", kind="remove"
+                False, "Error", _playback_problem(e), kind="remove"
             )
             return
 
@@ -723,7 +739,11 @@ class DiscardPipeline:
             title = "Nothing changed"
 
         self._feedback(
-            not failed, title, "\n".join([_display(track), *reasons]), kind="remove"
+            not failed,
+            title,
+            "\n".join([_display(track), *reasons]),
+            kind="remove",
+            **_link(track),
         )
 
     async def _dislike(self, track: CurrentTrack) -> str | None:
@@ -810,6 +830,12 @@ def _and(parts: list[str]) -> str:
     return f"{', '.join(parts[:-1])} and {parts[-1]}"
 
 
+def _playback_problem(e: Exception) -> str:
+    """What to show when the playing track could not be read. A problem only
+    the user can fix already says what to do, so it stands alone (#344)."""
+    return str(e) if isinstance(e, UserActionRequired) else f"Could not read playback: {e}"
+
+
 def _capitalize(text: str) -> str:
     return text[:1].upper() + text[1:]
 
@@ -817,3 +843,8 @@ def _capitalize(text: str) -> str:
 def _display(track: CurrentTrack) -> str:
     artists = ", ".join(track.artists) if track.artists else ""
     return f"{track.title} — {artists}" if artists else track.title
+
+
+def _link(track: CurrentTrack) -> dict[str, TrackLink]:
+    """The `link` argument for feedback that names `track`; empty without one."""
+    return {} if track.link is None else {"link": track.link}

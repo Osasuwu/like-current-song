@@ -21,6 +21,14 @@ sign-in, and terms you accept before it.
 
 ### Added
 
+- **Android and desktop: a Spotify track's name now comes with Spotify's mark
+  and a link to the track (#343).** Spotify's Developer Policy asks this of
+  every app that shows its content (II.4). On Android the last-like card and
+  the lines of *Logs / debug* that name a track show the Spotify logo and
+  *Listen on Spotify* (*Get Spotify free* where its app is not installed). On
+  Windows, clicking the notification after a like, a discard or an undo opens
+  the track; `like-once` and `discard-once` print the address. YouTube Music
+  is unchanged. Log lines from before this update carry no link.
 - **Android and desktop: you accept the Terms of Service before signing in
   to Spotify (#324).** Spotify's developer terms require every app on its
   platform to have its users accept an end-user agreement with a few terms
@@ -38,6 +46,8 @@ sign-in, and terms you accept before it.
 
 ### Changed
 
+- Windows: a notification longer than Windows allows is cut to fit. It used not
+  to appear at all.
 - Desktop: like counts in the Google Sheet now expire 180 days after a
   track's last like (an artist's tracks: 180 days after each was recorded).
   An expired row keeps only its date; the track's next like starts its count
@@ -120,6 +130,19 @@ sign-in, and terms you accept before it.
 - The privacy policy has a section on cookies (there are none), and the README
   and the home page link the policy and the terms before the install steps, as
   the Spotify Developer Terms ask (V.12).
+
+### Fixed
+
+- **Android and desktop: when Spotify ends your sign-in, the app says so and
+  asks you to sign in again (#344).** Since July 2026 Spotify ends every
+  sign-in six months after it was made. Android went on showing "Spotify
+  connected: Yes" while every like failed as "no currently playing track", and
+  the desktop showed the token server's raw error. Now the main screen,
+  *Connected services* and the listener's notification on Android, and the
+  tray notification and the Settings window on desktop, say what happened and
+  how to sign in again. Your like counts are kept: only a disconnect deletes
+  them. A token another part of the app has just renewed is no longer taken
+  for an ended sign-in.
 
 ## [1.6.0] - 2026-12-03
 

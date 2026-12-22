@@ -29,6 +29,18 @@ class ServiceNotificationTextTest {
     }
 
     @Test
+    fun `an ended Spotify sign-in is said instead of listening, but after a missing grant`() {
+        // #344: presses arrive and every like fails, so "listening" would hide it.
+        val ended = ServiceNotificationText.body(listenerEnabled = true, signInEnded = true)
+        assertFalse(ended.contains("Listening"))
+        assertTrue(ended.contains("sign in again"))
+        assertTrue(
+            ServiceNotificationText.body(listenerEnabled = false, signInEnded = true)
+                .contains("Notification access"),
+        )
+    }
+
+    @Test
     fun `without the grant the service is not called active`() {
         // Not even when it is running: it runs and hears nothing.
         val title = ServiceNotificationText.title(active = true, listenerEnabled = false)

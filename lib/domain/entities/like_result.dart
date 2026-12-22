@@ -1,6 +1,10 @@
 class LikeResult {
   final String trackId;
   final String trackName;
+
+  /// The track's page on Spotify. Set for a Spotify track, whose name is only
+  /// shown with Spotify's logo and this link (#343); null on other services.
+  final String? trackUrl;
   final bool trackLiked;
   final bool removedFromArchive;
   final bool addedToBest;
@@ -31,6 +35,7 @@ class LikeResult {
     required this.trackId,
     required this.trackName,
     required this.trackLiked,
+    this.trackUrl,
     this.removedFromArchive = false,
     this.addedToBest = false,
     this.followedArtistNames = const <String>[],

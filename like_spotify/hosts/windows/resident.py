@@ -87,8 +87,10 @@ def _resolved_provider_or_hint():
         )
         return None, 2, cfg
     if not provider.has_tokens:
+        ended = getattr(provider, "sign_in_ended", False)
         _msgbox(
-            "Not authenticated. Run from a terminal:\n\n    like-current-song --setup\n",
+            (f"{_common.SIGN_IN_ENDED_REASON.capitalize()}.\n\n" if ended else "")
+            + "Not authenticated. Run from a terminal:\n\n    like-current-song --setup\n",
             title="Like Current Song — auth required",
         )
         return None, 2, cfg
@@ -352,6 +354,8 @@ def _build_wiring(cfg: dict, feedback, *, make_trigger=make_tray_hotkey_trigger)
     provider = _common.build_provider(cfg)
     if provider is None:
         raise _NotReady("the music service isn't configured")
+    if getattr(provider, "sign_in_ended", False):
+        raise _NotReady(_common.SIGN_IN_ENDED_REASON)
     if not provider.has_tokens:
         raise _NotReady("you're not signed in to the music service")
 
@@ -801,7 +805,7 @@ def _run_resident_host() -> int:
             runtime.reload(_common.load_config())
         except _NotReady as e:
             _msgbox(
-                f"Settings saved, but {e} yet, so the tray keeps using the "
+                f"Settings saved, but {e}, so the tray keeps using the "
                 "previous settings. Connect your account in Settings… to "
                 "switch over.",
                 title="Like Current Song — settings",

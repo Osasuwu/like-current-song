@@ -22,6 +22,7 @@ from __future__ import annotations
 import sys
 
 from like_spotify.core.pipeline import Pipeline
+from like_spotify.core.types import TrackLink
 
 from . import _common, _setup
 
@@ -51,6 +52,7 @@ class CliFeedback:
     Accepts the optional `kind` keyword (e.g. "remove") so the
     remove-without-like pipeline can call it; the CLI has no audio, so
     `kind` only affects nothing here — it's stored for tests / parity.
+    A `link` goes on a line of its own, in the service's wording (#343).
     """
 
     def __init__(self) -> None:
@@ -58,7 +60,13 @@ class CliFeedback:
         self.kinds: list[str] = []
 
     def __call__(
-        self, success: bool, title: str, message: str, *, kind: str = "like"
+        self,
+        success: bool,
+        title: str,
+        message: str,
+        *,
+        kind: str = "like",
+        link: TrackLink | None = None,
     ) -> None:
         self.calls.append((success, title, message))
         self.kinds.append(kind)
@@ -67,6 +75,8 @@ class CliFeedback:
         line = f"{prefix} {title}"
         if message:
             line += f" — {message}"
+        if link is not None:
+            line += f"\n{link.text}: {link.url}"
         print(line, file=stream)
 
 
@@ -82,8 +92,10 @@ def _resolved_provider_or_hint():
         return None, 2, cfg
 
     if not provider.has_tokens:
+        ended = getattr(provider, "sign_in_ended", False)
         _common.msgbox(
-            "Not authenticated. Run:\n\n    like-current-song --setup\n",
+            (f"{_common.SIGN_IN_ENDED_REASON.capitalize()}.\n\n" if ended else "")
+            + "Not authenticated. Run:\n\n    like-current-song --setup\n",
             title="Like Current Song — auth required",
         )
         return None, 2, cfg

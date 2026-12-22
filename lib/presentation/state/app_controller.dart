@@ -430,6 +430,22 @@ class AppController extends StateNotifier<AppState> {
     }
   }
 
+  /// Re-reads the sign-in of the picked service: it can end without the user
+  /// doing anything (#344), and the screens say so.
+  ///
+  /// Which services Automatic can choose from is left alone, so an ended
+  /// sign-in does not switch the user's Automatic off for good.
+  Future<void> refreshSignInState() async {
+    try {
+      final auth = await _musicServiceRepository.getAuthState();
+      if (!mounted) return;
+      state = state.copyWith(authState: auth);
+    } catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(lastError: error.toString());
+    }
+  }
+
   Future<void> disconnectMusicService() async {
     await _musicServiceRepository.disconnect();
     state = state.copyWith(
@@ -669,6 +685,7 @@ class AppController extends StateNotifier<AppState> {
         await addLog(
           actionType: 'like_track',
           targetId: result.trackName,
+          trackUrl: result.trackUrl,
           result: LogResult.info,
           message: 'Skipped — ${result.trackName} was liked recently (cooldown)',
         );
@@ -677,6 +694,7 @@ class AppController extends StateNotifier<AppState> {
       await addLog(
         actionType: 'like_track',
         targetId: result.trackName,
+        trackUrl: result.trackUrl,
         result: LogResult.success,
         message: _likedMessage(result),
       );
@@ -691,6 +709,7 @@ class AppController extends StateNotifier<AppState> {
         await addLog(
           actionType: 'like_playlist_add',
           targetId: result.trackName,
+          trackUrl: result.trackUrl,
           result: LogResult.success,
           message: 'Added to like playlist',
         );
@@ -701,6 +720,7 @@ class AppController extends StateNotifier<AppState> {
         await addLog(
           actionType: 'like_playlist_add',
           targetId: result.trackName,
+          trackUrl: result.trackUrl,
           result: LogResult.failure,
           message: result.partialFailureMessage!,
         );
@@ -715,10 +735,16 @@ class AppController extends StateNotifier<AppState> {
       if (result.followedArtistNames.isNotEmpty) {
         await addLog(
           actionType: 'follow_artist',
+          trackUrl: result.trackUrl,
           result: LogResult.success,
           message: 'Auto-followed: ${result.followedArtistNames.join(", ")}',
         );
       }
+    } on MusicServiceSignInEndedException catch (error) {
+      // The screen asks to sign in again, so there is no error to repeat.
+      state = state.copyWith(liking: false);
+      await refreshSignInState();
+      await _logNotConnected(error);
     } on MusicServiceNotConnectedException catch (error) {
       state = state.copyWith(lastError: error.toString(), liking: false);
       await _logNotConnected(error);
@@ -813,6 +839,7 @@ class AppController extends StateNotifier<AppState> {
     await addLog(
       actionType: 'queue_pending',
       targetId: trackInfo.trackId,
+      trackUrl: trackInfo.trackUrl,
       result: LogResult.info,
       message: 'Queued for later: ${trackInfo.trackName}',
     );
@@ -887,6 +914,7 @@ class AppController extends StateNotifier<AppState> {
   Future<void> addLog({
     required String actionType,
     String? targetId,
+    String? trackUrl,
     LogResult result = LogResult.info,
     int? httpCode,
     required String message,
@@ -895,6 +923,7 @@ class AppController extends StateNotifier<AppState> {
       at: DateTime.now().toUtc(),
       actionType: actionType,
       targetId: targetId,
+      trackUrl: trackUrl,
       result: result,
       httpCode: httpCode,
       message: message,
@@ -943,6 +972,9 @@ class AppController extends StateNotifier<AppState> {
         httpCode: event['httpCode'] as int?,
         message: value,
       ));
+      if (event['actionType'] == AppConstants.spotifySignInEndedAction) {
+        unawaited(refreshSignInState());
+      }
       return;
     }
 

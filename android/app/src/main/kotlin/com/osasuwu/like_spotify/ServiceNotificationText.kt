@@ -19,10 +19,14 @@ object ServiceNotificationText {
         else -> "Like Current Song is inactive"
     }
 
-    fun body(listenerEnabled: Boolean): String = if (listenerEnabled) {
-        "Listening for headset pattern"
-    } else {
-        "Notification access is off — pause-play cannot reach the app"
+    /**
+     * [signInEnded]: likes go to Spotify, and Spotify has ended the sign-in
+     * (#344). A missing grant comes first: without it no press arrives at all.
+     */
+    fun body(listenerEnabled: Boolean, signInEnded: Boolean = false): String = when {
+        !listenerEnabled -> "Notification access is off — pause-play cannot reach the app"
+        signInEnded -> "Spotify has ended your sign-in. Open the app to sign in again"
+        else -> "Listening for headset pattern"
     }
 
     /** Label of the action that opens the grant, shown only while it is missing. */

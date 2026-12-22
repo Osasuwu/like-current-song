@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
+from like_spotify.core.types import TrackLink
 from like_spotify.hosts import _common, _stub, select_host, windows
 from like_spotify.hosts.windows import autostart, resident
 
@@ -594,6 +595,16 @@ def test_cli_feedback_failure_goes_to_stderr(capsys) -> None:
     out, err = capsys.readouterr()
     assert "[err] Like failed — boom" in err
     assert out == ""
+
+
+def test_cli_feedback_prints_the_link_under_the_track(capsys) -> None:
+    fb = _stub.CliFeedback()
+    link = TrackLink(url="https://example.test/trk-42", text="LISTEN HERE")
+    fb(True, "Liked", "Song — Artist", link=link)
+    assert capsys.readouterr().out.splitlines() == [
+        "[ok] Liked — Song — Artist",
+        "LISTEN HERE: https://example.test/trk-42",
+    ]
 
 
 def test_cli_feedback_omits_dash_when_message_empty(capsys) -> None:

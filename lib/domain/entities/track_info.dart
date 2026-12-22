@@ -12,4 +12,7 @@ class TrackInfo {
   });
 
   String get trackUri => 'spotify:track:$trackId';
+
+  /// The track's page on Spotify, linked wherever its name is shown (#343).
+  String get trackUrl => 'https://open.spotify.com/track/$trackId';
 }

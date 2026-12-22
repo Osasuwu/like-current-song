@@ -154,6 +154,8 @@ object SpotifyDataPurge {
                 AppConstants.KEY_SPOTIFY_ACCESS_TOKEN,
                 AppConstants.KEY_SPOTIFY_REFRESH_TOKEN,
                 AppConstants.KEY_SPOTIFY_EXPIRES_AT,
+                // Holds no id, but a disconnected user has no sign-in to renew.
+                AppConstants.KEY_SPOTIFY_SIGN_IN_ENDED,
             ).forEach { editor.remove(it) }
 
             var queued = false

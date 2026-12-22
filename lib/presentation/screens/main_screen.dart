@@ -5,6 +5,7 @@ import '../../domain/entities/like_result.dart';
 import '../../domain/entities/music_provider.dart';
 import '../state/app_providers.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/spotify_attribution.dart';
 
 class MainScreen extends ConsumerStatefulWidget {
   const MainScreen({super.key});
@@ -71,6 +72,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                 const SizedBox(height: 16),
                 const _NotificationAccessWarning(),
               ],
+              if (state.authState.signInEnded) ...<Widget>[
+                const SizedBox(height: 16),
+                _SignInEndedWarning(service: state.musicProvider.displayName),
+              ],
               const SizedBox(height: 20),
               ElevatedButton(
                 onPressed: state.liking ? null : controller.likeCurrentTrackNow,
@@ -122,6 +127,52 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Says that likes stopped because the service ended the sign-in, which
+/// Spotify does six months after each one (#344), and leads to signing in.
+class _SignInEndedWarning extends StatelessWidget {
+  const _SignInEndedWarning({required this.service});
+
+  final String service;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onErrorContainer;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Card(
+        color: theme.colorScheme.errorContainer,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '$service has ended your sign-in',
+                style: theme.textTheme.titleSmall?.copyWith(color: color),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'It does so six months after each one. Likes stop until you '
+                'sign in again. Your like counts are kept.',
+                style: theme.textTheme.bodySmall?.copyWith(color: color),
+              ),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(context).pushNamed('/connected-services'),
+                child: const Text('Sign in again'),
+              ),
             ],
           ),
         ),
@@ -255,6 +306,8 @@ class _LikeResultCard extends StatelessWidget {
                   ],
                 ),
               ],
+              if (result.trackUrl != null)
+                SpotifyAttribution(trackUrl: result.trackUrl!),
             ],
           ),
         ),
