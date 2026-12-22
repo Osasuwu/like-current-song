@@ -80,6 +80,12 @@ before you start — see
   one Development Mode Client ID", so a single client ID has to serve your
   phone and your computer — which is how this project uses it anyway.
 
+Spotify also ends every sign-in six months after you made it
+([announcement](https://developer.spotify.com/blog/2026-06-18-refresh-token-expiration)).
+The app tells you when that happens: sign in again with **Connect Spotify** on
+Android or **Connect…** in the desktop Settings. Your like counts are kept.
+**Disconnect** is something else: it deletes them.
+
 Extended quota mode is not an escape hatch for a project like this one: since
 15 May 2025 Spotify only accepts applications from organizations, not
 individuals, and expects at least 250k monthly active users.

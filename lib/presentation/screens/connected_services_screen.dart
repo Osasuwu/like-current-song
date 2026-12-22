@@ -108,6 +108,18 @@ class ConnectedServicesScreen extends ConsumerWidget {
           Text('$name installed: ${state.musicAppInstalled ? 'Yes' : 'No'}'),
           const SizedBox(height: 8),
           Text('$name connected: ${state.authState.connected ? 'Yes' : 'No'}'),
+          // Disconnect is right there and deletes the counts (#323), so this
+          // names the button that does not.
+          if (state.authState.signInEnded) ...<Widget>[
+            const SizedBox(height: 8),
+            Text(
+              '$name has ended your sign-in, as it does six months after each '
+              'one. Press Connect $name to sign in again and keep your like '
+              'counts. Disconnect would delete them.',
+              key: const Key('sign-in-ended'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
           if (accountId != null && accountId.isNotEmpty) ...<Widget>[
             const SizedBox(height: 8),
             SelectableText('Account: $accountId'),

@@ -60,6 +60,16 @@ def spotify_connected(client_id: str) -> bool:
         return False
 
 
+def spotify_sign_in_ended(client_id: str) -> bool:
+    """Whether Spotify itself ended the stored sign-in (#344)."""
+    if not client_id.strip():
+        return False
+    try:
+        return bool(_common.make_provider(client_id.strip()).sign_in_ended)
+    except Exception:
+        return False
+
+
 def ytmusic_connected() -> bool:
     try:
         return bool(_common.make_ytmusic().has_tokens)

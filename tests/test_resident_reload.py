@@ -111,6 +111,9 @@ def test_build_wiring_requires_a_signed_in_provider(env) -> None:
     env["provider"]["value"] = _FakeProvider(has_tokens=False)
     with pytest.raises(resident._NotReady, match="not signed in"):
         resident._build_wiring({}, _Volume(), make_trigger=env["make_trigger"])
+    env["provider"]["value"].sign_in_ended = True  # by the service itself (#344)
+    with pytest.raises(resident._NotReady, match="sign in again"):
+        resident._build_wiring({}, _Volume(), make_trigger=env["make_trigger"])
 
 
 def test_discard_hotkey_needs_an_archive_or_a_dislike_and_a_distinct_combo(env) -> None:

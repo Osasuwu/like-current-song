@@ -36,6 +36,9 @@ object AppConstants {
     const val KEY_SPOTIFY_REFRESH_TOKEN = "spotify_refresh_token"
     const val KEY_SPOTIFY_EXPIRES_AT = "spotify_expires_at"
     const val KEY_SPOTIFY_CLIENT_ID = "spotify_client_id"
+
+    /** Spotify ended the sign-in and none has been made since; see [SpotifySignIn]. */
+    const val KEY_SPOTIFY_SIGN_IN_ENDED = "spotify_sign_in_ended"
     const val KEY_SPOTIFY_USER_ID = "spotify_user_id"
 
     // YouTube Music (Google device-flow sign-in). Written by Dart via

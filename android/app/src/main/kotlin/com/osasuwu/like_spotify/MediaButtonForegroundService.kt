@@ -473,7 +473,12 @@ class MediaButtonForegroundService : Service() {
         )
 
         val listenerEnabled = PlaybackNotificationListenerService.isEnabled(this)
-        val text = ServiceNotificationText.body(listenerEnabled)
+        val likesGoToSpotify = MusicProvider.current(this) == MusicProvider.SPOTIFY ||
+            MusicProvider.routingMode(this) == MusicRoutingMode.AUTOMATIC
+        val text = ServiceNotificationText.body(
+            listenerEnabled,
+            signInEnded = likesGoToSpotify && SpotifySignIn.hasEnded(prefs()),
+        )
 
         val builder = NotificationCompat.Builder(this, AppConstants.NOTIFICATION_CHANNEL_ID)
             .setContentTitle(ServiceNotificationText.title(active, listenerEnabled))
@@ -662,7 +667,8 @@ class MediaButtonForegroundService : Service() {
 
         /**
          * Tells a running service that notification access was granted or
-         * revoked, so it can re-word its notification. A local broadcast on
+         * revoked, or that the Spotify sign-in ended or came back (#344), so
+         * it can re-word its notification. A local broadcast on
          * purpose: it must not start the service, only reach one that is
          * already up.
          */

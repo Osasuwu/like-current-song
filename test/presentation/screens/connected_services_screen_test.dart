@@ -101,6 +101,20 @@ void main() {
     expect(picker(tester).selected, <MusicProvider?>{MusicProvider.spotify});
   });
 
+  testWidgets('says when Spotify itself ended the sign-in (#344)',
+      (tester) async {
+    final harness = AppControllerHarness();
+    await pumpScreen(tester, harness);
+    expect(find.byKey(const Key('sign-in-ended')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+    when(() => harness.spotify.getAuthState())
+        .thenAnswer((_) async => const SpotifyAuthState.ended());
+    await pumpScreen(tester, harness);
+
+    expect(find.byKey(const Key('sign-in-ended')), findsOneWidget);
+  });
+
   group('a Spotify disconnect pending on the sheet (#323)', () {
     const pendingNote = Key('spotify-sheet-deletion-pending');
 

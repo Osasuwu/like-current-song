@@ -223,7 +223,7 @@ class Pipeline:
         try:
             track = await self._provider.get_currently_playing()
         except Exception as e:
-            self._feedback(False, "Error", f"Could not read playback: {e}")
+            self._feedback(False, "Error", _playback_problem(e))
             return
 
         if track is None:
@@ -691,7 +691,7 @@ class DiscardPipeline:
             track = await self._provider.get_currently_playing()
         except Exception as e:
             self._feedback(
-                False, "Error", f"Could not read playback: {e}", kind="remove"
+                False, "Error", _playback_problem(e), kind="remove"
             )
             return
 
@@ -828,6 +828,12 @@ def _and(parts: list[str]) -> str:
     if len(parts) <= 2:
         return " and ".join(parts)
     return f"{', '.join(parts[:-1])} and {parts[-1]}"
+
+
+def _playback_problem(e: Exception) -> str:
+    """What to show when the playing track could not be read. A problem only
+    the user can fix already says what to do, so it stands alone (#344)."""
+    return str(e) if isinstance(e, UserActionRequired) else f"Could not read playback: {e}"
 
 
 def _capitalize(text: str) -> str:

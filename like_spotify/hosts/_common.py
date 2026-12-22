@@ -440,6 +440,14 @@ def _build_ytmusic_provider(_cfg: dict):
     return make_ytmusic()
 
 
+#: Why a provider whose `sign_in_ended` is set cannot be used (#344), worded
+#: to follow "can't start: " and "Settings saved, but ".
+SIGN_IN_ENDED_REASON = (
+    "the music service has ended your sign-in, so you need to sign in again "
+    "(your like counts are kept)"
+)
+
+
 # Provider name → hand-written builder for the shipped providers, which read
 # an env-var fallback and token paths the tests relocate. None means "not
 # configured yet" (host shows the setup hint); a provider without tokens

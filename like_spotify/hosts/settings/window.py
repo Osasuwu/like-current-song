@@ -504,11 +504,16 @@ class SettingsWindow:
         self._refresh_account_status()
 
     def _refresh_account_status(self) -> None:
+        ended = False
         if self.v_provider.get() == "ytmusic":
             connected = services.ytmusic_connected()
         else:
             connected = services.spotify_connected(self.v_spotify_id.get())
-        self.v_account.set("✓ Connected" if connected else "Not connected")
+            ended = services.spotify_sign_in_ended(self.v_spotify_id.get())
+        if ended:
+            self.v_account.set("Sign-in ended by Spotify: connect again")
+        else:
+            self.v_account.set("✓ Connected" if connected else "Not connected")
         self.connect_button.configure(text="Reconnect…" if connected else "Connect…")
         self.v_spotify_deletion.set(
             "Deleting your Spotify data from the counter sheet is pending. The "
