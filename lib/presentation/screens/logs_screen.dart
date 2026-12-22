@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/entities/app_log.dart';
 import '../state/app_providers.dart';
 import '../widgets/screen_padding.dart';
+import '../widgets/spotify_attribution.dart';
 
 const List<String> _monthNames = <String>[
   'Jan',
@@ -103,7 +104,14 @@ class LogsScreen extends ConsumerWidget {
                     },
                   ),
                   title: Text(log.message),
-                  subtitle: Text(subtitleParts.join(' · ')),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(subtitleParts.join(' · ')),
+                      if (log.trackUrl != null)
+                        SpotifyAttribution(trackUrl: log.trackUrl!),
+                    ],
+                  ),
                 );
               },
             ),

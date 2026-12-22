@@ -5,6 +5,7 @@ import '../../domain/entities/like_result.dart';
 import '../../domain/entities/music_provider.dart';
 import '../state/app_providers.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/spotify_attribution.dart';
 
 class MainScreen extends ConsumerStatefulWidget {
   const MainScreen({super.key});
@@ -255,6 +256,8 @@ class _LikeResultCard extends StatelessWidget {
                   ],
                 ),
               ],
+              if (result.trackUrl != null)
+                SpotifyAttribution(trackUrl: result.trackUrl!),
             ],
           ),
         ),

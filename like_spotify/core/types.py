@@ -2,6 +2,18 @@ from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
+class TrackLink:
+    """A track's page on its service, shown wherever its name is (#343).
+
+    `text` is the service's own wording for the link, so a host shows it as
+    it is and never has to know which service it came from.
+    """
+
+    url: str
+    text: str
+
+
+@dataclass(frozen=True)
 class CurrentTrack:
     """What a MusicProvider returns when something is playing.
 
@@ -15,6 +27,9 @@ class CurrentTrack:
     artists: tuple[str, ...]
     artist_ids: tuple[str, ...] = ()
     album: str | None = None
+    # Set by a provider whose service asks for a link next to a track's name
+    # (Spotify Developer Policy II.4); None shows the name alone.
+    link: TrackLink | None = None
 
 
 @dataclass

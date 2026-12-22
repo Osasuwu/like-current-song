@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from like_spotify.core.errors import RateLimited, TransientError
-from like_spotify.core.types import CurrentTrack
+from like_spotify.core.types import CurrentTrack, TrackLink
 from like_spotify.extensions.spotify import SpotifyMusicProvider
 
 
@@ -466,3 +466,23 @@ async def test_unfollow_artist_falls_back_to_the_legacy_endpoint(
 
     assert calls[-1]["url"].endswith("/me/following")
     assert calls[-1]["params"] == {"type": "artist", "ids": "art-7"}
+
+
+# ── The playing track's page (#343) ───────────────────────────────────
+
+
+def test_the_playing_track_comes_with_its_spotify_page(monkeypatch, tmp_path) -> None:
+    """Spotify Developer Policy II.4.2: a track's name is shown with a link
+    back to that track, in one of the wordings the guidelines allow."""
+    item = {"id": "trk-42", "name": "t", "artists": [{"id": "art-1", "name": "a"}]}
+    _record(
+        monkeypatch,
+        "get",
+        lambda url: FakeResponse(status_code=200, json_body={"item": item}),
+    )
+
+    track = _provider(tmp_path)._get_currently_playing_sync()
+
+    assert track.link == TrackLink(
+        url="https://open.spotify.com/track/trk-42", text="LISTEN ON SPOTIFY"
+    )

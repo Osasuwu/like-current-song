@@ -9,6 +9,7 @@ void main() {
           at: DateTime.utc(2026, 4, 6, 10, 0, 1),
           actionType: 'like',
           targetId: 'trk1',
+          trackUrl: 'https://example.test/trk1',
           result: LogResult.failure,
           httpCode: 429,
           message: 'Rate limited\nretry later',
@@ -18,13 +19,14 @@ void main() {
           log.toLine(),
           equals(
             '{"at":"2026-04-06T10:00:01.000Z","actionType":"like",'
-            '"targetId":"trk1","result":"failure","httpCode":429,'
+            '"targetId":"trk1","trackUrl":"https://example.test/trk1",'
+            '"result":"failure","httpCode":429,'
             r'"message":"Rate limited\nretry later"}',
           ),
         );
       });
 
-      test('leaves out targetId and httpCode when they are null', () {
+      test('leaves out targetId, trackUrl and httpCode when they are null', () {
         final log = AppLog(
           at: DateTime.utc(2026, 4, 6, 10, 0, 1),
           message: 'Started',
@@ -44,13 +46,15 @@ void main() {
       test('reads back every field of a stored line', () {
         final log = AppLog.fromLine(
           '{"at":"2026-04-06T10:00:01.000Z","actionType":"like",'
-          '"targetId":"trk1","result":"failure","httpCode":429,'
+          '"targetId":"trk1","trackUrl":"https://example.test/trk1",'
+          '"result":"failure","httpCode":429,'
           r'"message":"Rate limited\nretry later"}',
         );
 
         expect(log.at, equals(DateTime.utc(2026, 4, 6, 10, 0, 1)));
         expect(log.actionType, equals('like'));
         expect(log.targetId, equals('trk1'));
+        expect(log.trackUrl, equals('https://example.test/trk1'));
         expect(log.result, equals(LogResult.failure));
         expect(log.httpCode, equals(429));
         expect(log.message, equals('Rate limited\nretry later'));
@@ -62,6 +66,7 @@ void main() {
         expect(log.at, equals(DateTime.utc(2026, 4, 6, 10, 0, 1)));
         expect(log.actionType, equals('legacy'));
         expect(log.targetId, isNull);
+        expect(log.trackUrl, isNull);
         expect(log.result, equals(LogResult.info));
         expect(log.httpCode, isNull);
         expect(log.message, equals(''));

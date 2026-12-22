@@ -324,6 +324,11 @@ To make the playlist actions work with your provider too, implement the
 optional `PlaylistCapableProvider` protocol (see *Provider-aware actions*
 below).
 
+If your service asks for a link next to a track's name, as Spotify does, set
+`CurrentTrack.link` to a `TrackLink` with the page's URL and the service's own
+wording. The pipeline passes it to the host's feedback as `link` with every
+message that names the track.
+
 OAuth flows belong inside the extension. See `extensions/spotify/`
 for a PKCE example (~70 LOC) and `like_spotify/auth/google.py` for an
 installed-app OAuth pattern with refresh.

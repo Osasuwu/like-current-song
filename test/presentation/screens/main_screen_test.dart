@@ -1,12 +1,15 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:like_spotify_mobile_app/domain/entities/like_result.dart';
 import 'package:like_spotify_mobile_app/domain/entities/music_provider.dart';
 import 'package:like_spotify_mobile_app/domain/entities/undo_window.dart';
 import 'package:like_spotify_mobile_app/presentation/screens/main_screen.dart';
+import 'package:like_spotify_mobile_app/presentation/widgets/spotify_attribution.dart';
 import 'package:mocktail/mocktail.dart';
 
 import '../../helpers/app_controller_harness.dart';
+import '../../helpers/launched_urls.dart';
 import '../../helpers/screen_harness.dart';
 
 void main() {
@@ -87,6 +90,70 @@ void main() {
 
       verify(() => harness.platform.undoLike('press-1')).called(1);
       expect(find.text('Undo last like'), findsNothing);
+    });
+  });
+
+  group('the last like (#343)', () {
+    late AppControllerHarness harness;
+
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues(
+        <String, String>{'spotify_client_id': 'test-client-id'},
+      );
+      registerAppControllerFallbacks();
+    });
+
+    Future<void> like(WidgetTester tester, {String? trackUrl}) async {
+      harness.notificationAccess = true;
+      final service = harness.selected == MusicProvider.spotify
+          ? harness.spotify
+          : harness.ytmusic;
+      when(() => service.likeCurrentTrack()).thenAnswer(
+        (_) async => LikeResult(
+          trackId: 'trk-42',
+          trackName: 'Test Song',
+          trackUrl: trackUrl,
+          trackLiked: true,
+        ),
+      );
+      await tester.pumpWidget(harness.host(const MainScreen()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Like current track now'));
+      await tester.pumpAndSettle();
+      expect(find.text('Test Song'), findsOneWidget);
+    }
+
+    testWidgets('comes with the Spotify logo and a link to the track',
+        (tester) async {
+      harness = AppControllerHarness();
+      final launched = captureLaunchedUrls();
+      await like(tester, trackUrl: 'https://example.test/trk-42');
+
+      expect(
+        find.image(const AssetImage('assets/spotify/logo-black.png')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('LISTEN ON SPOTIFY'));
+      await tester.pumpAndSettle();
+      expect(launched, <String>['https://example.test/trk-42']);
+    });
+
+    testWidgets('offers Spotify itself where its app is not installed',
+        (tester) async {
+      harness = AppControllerHarness();
+      when(() => harness.platform.isMusicAppInstalled(any()))
+          .thenAnswer((_) async => false);
+      await like(tester, trackUrl: 'https://example.test/trk-42');
+
+      expect(find.text('GET SPOTIFY FREE'), findsOneWidget);
+      expect(find.text('LISTEN ON SPOTIFY'), findsNothing);
+    });
+
+    testWidgets('shows no Spotify mark on YouTube Music', (tester) async {
+      harness = AppControllerHarness(selected: MusicProvider.ytmusic);
+      await like(tester);
+
+      expect(find.byType(SpotifyAttribution), findsNothing);
     });
   });
 
