@@ -59,6 +59,7 @@ class CurrentTrack:
     artists: tuple[str, ...]
     artist_ids: tuple[str, ...] = ()  # opaque to host; PostLikeActions use them
     album: str | None = None
+    link: "TrackLink | None" = None  # page on the service (url + the service's link text), shown next to the name (#343)
 
 @dataclass
 class LikeContext:

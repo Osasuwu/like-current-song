@@ -15,6 +15,14 @@ you sign in from its Settings window.
 
 ### Added
 
+- **Android and desktop: a Spotify track's name now comes with Spotify's mark
+  and a link to the track (#343).** Spotify's Developer Policy asks this of
+  every app that shows its content (II.4). On Android the last-like card and
+  the lines of *Logs / debug* that name a track show the Spotify logo and
+  *Listen on Spotify* (*Get Spotify free* where its app is not installed). On
+  Windows, clicking the notification after a like, a discard or an undo opens
+  the track; `like-once` and `discard-once` print the address. YouTube Music
+  is unchanged. Log lines from before this update carry no link.
 - **Android and desktop: you accept the Terms of Service before signing in
   to Spotify (#324).** Spotify's developer terms require every app on its
   platform to have its users accept an end-user agreement with a few terms
@@ -32,6 +40,8 @@ you sign in from its Settings window.
 
 ### Changed
 
+- Windows: a notification longer than Windows allows is cut to fit. It used not
+  to appear at all.
 - Desktop: like counts in the Google Sheet now expire 180 days after a
   track's last like (an artist's tracks: 180 days after each was recorded).
   An expired row keeps only its date; the track's next like starts its count

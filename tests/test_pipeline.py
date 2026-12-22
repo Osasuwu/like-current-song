@@ -16,6 +16,8 @@ Storage and verify the core composition flows the way the host depends on.
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import logging
 
 import pytest
@@ -34,7 +36,7 @@ from like_spotify.core.pipeline import (
     _unique_names,
 )
 from like_spotify.core.storage import Storage
-from like_spotify.core.types import CurrentTrack, LikeContext
+from like_spotify.core.types import CurrentTrack, LikeContext, TrackLink
 
 
 class FakeProvider(MusicProvider):
@@ -1532,3 +1534,59 @@ def test_playlist_destination_refused_on_a_provider_without_playlists() -> None:
             feedback=Feedback(),
             like_destination=LikeDestination(mode=BOTH, playlist_name="Songs"),
         )
+
+
+# ── A track's link travels with its name (#343) ─────────────────────────
+
+
+class _LinkFeedback(Feedback):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[TrackLink | None] = []
+
+    def __call__(self, success, title, message, *, kind="like", link=None) -> None:
+        super().__call__(success, title, message, kind=kind)
+        self.links.append(link)
+
+
+class _UnlikeProvider(FakeProvider):
+    async def unlike(self, track: CurrentTrack) -> None:
+        pass
+
+
+class _Veto(PreLikeAction):
+    async def run(self, ctx) -> bool:
+        return False
+
+
+def test_every_message_that_names_a_track_carries_its_link() -> None:
+    link = TrackLink(url="https://example.test/trk-42", text="LISTEN HERE")
+    track = dataclasses.replace(_track(), link=link)
+    fb = _LinkFeedback()
+
+    async def presses() -> None:
+        # Undone in full, then only in part (this one cannot unlike).
+        for provider in (_UnlikeProvider(track=track), FakeProvider(track=track)):
+            pipeline = Pipeline(provider=provider, feedback=fb, undo_window_s=10)
+            await pipeline.run_once()
+            await pipeline.undo_last()
+        await Pipeline(
+            provider=FakeProvider(track=track),
+            feedback=fb,
+            pre_like_actions=[_Veto()],
+        ).run_once()
+        await DiscardPipeline(
+            provider=FakeDislikeProvider(track=track), feedback=fb
+        ).run_once()
+
+    asyncio.run(presses())
+
+    assert [title for _, title, _ in fb.calls] == [
+        "Liked",
+        "Undone",
+        "Liked",
+        "Undo incomplete — still liked",
+        "Skipped by _Veto",
+        "Disliked",
+    ]
+    assert fb.links == [link] * 6

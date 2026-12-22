@@ -669,6 +669,7 @@ class AppController extends StateNotifier<AppState> {
         await addLog(
           actionType: 'like_track',
           targetId: result.trackName,
+          trackUrl: result.trackUrl,
           result: LogResult.info,
           message: 'Skipped — ${result.trackName} was liked recently (cooldown)',
         );
@@ -677,6 +678,7 @@ class AppController extends StateNotifier<AppState> {
       await addLog(
         actionType: 'like_track',
         targetId: result.trackName,
+        trackUrl: result.trackUrl,
         result: LogResult.success,
         message: _likedMessage(result),
       );
@@ -691,6 +693,7 @@ class AppController extends StateNotifier<AppState> {
         await addLog(
           actionType: 'like_playlist_add',
           targetId: result.trackName,
+          trackUrl: result.trackUrl,
           result: LogResult.success,
           message: 'Added to like playlist',
         );
@@ -701,6 +704,7 @@ class AppController extends StateNotifier<AppState> {
         await addLog(
           actionType: 'like_playlist_add',
           targetId: result.trackName,
+          trackUrl: result.trackUrl,
           result: LogResult.failure,
           message: result.partialFailureMessage!,
         );
@@ -715,6 +719,7 @@ class AppController extends StateNotifier<AppState> {
       if (result.followedArtistNames.isNotEmpty) {
         await addLog(
           actionType: 'follow_artist',
+          trackUrl: result.trackUrl,
           result: LogResult.success,
           message: 'Auto-followed: ${result.followedArtistNames.join(", ")}',
         );
@@ -813,6 +818,7 @@ class AppController extends StateNotifier<AppState> {
     await addLog(
       actionType: 'queue_pending',
       targetId: trackInfo.trackId,
+      trackUrl: trackInfo.trackUrl,
       result: LogResult.info,
       message: 'Queued for later: ${trackInfo.trackName}',
     );
@@ -887,6 +893,7 @@ class AppController extends StateNotifier<AppState> {
   Future<void> addLog({
     required String actionType,
     String? targetId,
+    String? trackUrl,
     LogResult result = LogResult.info,
     int? httpCode,
     required String message,
@@ -895,6 +902,7 @@ class AppController extends StateNotifier<AppState> {
       at: DateTime.now().toUtc(),
       actionType: actionType,
       targetId: targetId,
+      trackUrl: trackUrl,
       result: result,
       httpCode: httpCode,
       message: message,

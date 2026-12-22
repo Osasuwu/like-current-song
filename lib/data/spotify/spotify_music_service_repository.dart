@@ -396,6 +396,7 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
         return LikeResult(
           trackId: trackInfo.trackId,
           trackName: trackInfo.trackName,
+          trackUrl: trackInfo.trackUrl,
           trackLiked: false,
           skippedCooldown: true,
           trackLikeCount: await _likeCountRepository.getTrackLikeCount(trackInfo.trackId),
@@ -526,6 +527,7 @@ class SpotifyMusicServiceRepository implements MusicServiceRepository {
     return LikeResult(
       trackId: trackInfo.trackId,
       trackName: trackInfo.trackName,
+      trackUrl: trackInfo.trackUrl,
       trackLiked: true,
       removedFromArchive: removedFromArchive,
       addedToBest: addedToBest,

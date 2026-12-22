@@ -133,6 +133,8 @@ void main() {
 
       expect(result.trackLiked, true);
       expect(result.trackName, 'Test Song');
+      // Spotify Developer Policy II.4.2 (#343): the name's link back.
+      expect(result.trackUrl, 'https://open.spotify.com/track/track-123');
       expect(result.trackLikeCount, 1);
       expect(result.addedToBest, false);
       expect(result.followedArtistNames, isEmpty);
@@ -522,6 +524,8 @@ void main() {
 
       expect(result.trackLiked, false);
       expect(result.skippedCooldown, true);
+      // The card names a skipped track too (#343).
+      expect(result.trackUrl, 'https://open.spotify.com/track/track-123');
       expect(result.trackLikeCount, 1);
       verifyNever(() => mockClient.likeTrack(
             trackId: any(named: 'trackId'),

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/app_constants.dart';
 import '../../domain/entities/music_provider.dart';
@@ -9,6 +8,7 @@ import '../../domain/entities/music_routing.dart';
 import '../state/app_providers.dart';
 import '../state/device_sign_in_controller.dart';
 import '../state/service_credentials_controller.dart';
+import '../widgets/open_external_url.dart';
 import '../widgets/screen_padding.dart';
 
 class ConnectedServicesScreen extends ConsumerWidget {
@@ -438,7 +438,7 @@ class _YouTubeMusicSignInState extends ConsumerState<_YouTubeMusicSignIn> {
   Future<void> _copyCode(String code) =>
       _copyToClipboard(context, code, 'Code copied');
 
-  Future<void> _openUrl(String url) => _openExternalUrl(context, url);
+  Future<void> _openUrl(String url) => openExternalUrl(context, url);
 }
 
 /// Copies [text] and says so, the one way this screen confirms a copy.
@@ -451,24 +451,6 @@ Future<void> _copyToClipboard(
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(content: Text(message)),
-  );
-}
-
-/// Opens [url] in a browser, and falls back to telling the user the address
-/// when there is no browser to open it with.
-Future<void> _openExternalUrl(BuildContext context, String url) async {
-  final uri = Uri.tryParse(url);
-  var opened = false;
-  if (uri != null) {
-    try {
-      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      opened = false;
-    }
-  }
-  if (opened || !context.mounted) return;
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(content: Text('Could not open a browser. Go to $url manually.')),
   );
 }
 
@@ -500,7 +482,7 @@ class _TermsAcceptance extends ConsumerWidget {
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: () => _openExternalUrl(context, AppConstants.termsUrl),
+            onPressed: () => openExternalUrl(context, AppConstants.termsUrl),
             icon: const Icon(Icons.open_in_new, size: 16),
             label: const Text('Read the terms'),
           ),
@@ -573,12 +555,12 @@ class _SpotifyCredentialsState extends ConsumerState<_SpotifyCredentials> {
           spacing: 8,
           children: <Widget>[
             TextButton.icon(
-              onPressed: () => _openExternalUrl(context, _dashboardUrl),
+              onPressed: () => openExternalUrl(context, _dashboardUrl),
               icon: const Icon(Icons.open_in_new, size: 16),
               label: const Text('Spotify dashboard'),
             ),
             TextButton.icon(
-              onPressed: () => _openExternalUrl(context, _setupGuideUrl),
+              onPressed: () => openExternalUrl(context, _setupGuideUrl),
               icon: const Icon(Icons.open_in_new, size: 16),
               label: const Text('Setup steps'),
             ),
@@ -724,7 +706,7 @@ class _SharedLikeCounterState extends ConsumerState<_SharedLikeCounter> {
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: () => _openExternalUrl(context, _setupGuideUrl),
+            onPressed: () => openExternalUrl(context, _setupGuideUrl),
             icon: const Icon(Icons.open_in_new, size: 16),
             label: const Text('Setup steps'),
           ),
@@ -865,7 +847,7 @@ class _SharedLikeCounterState extends ConsumerState<_SharedLikeCounter> {
                     children: <Widget>[
                       FilledButton.tonal(
                         onPressed: () =>
-                            _openExternalUrl(context, prompt.verificationUrl),
+                            openExternalUrl(context, prompt.verificationUrl),
                         child: const Text('Open in browser'),
                       ),
                       TextButton(
@@ -983,7 +965,7 @@ class _SharedLikeCounterState extends ConsumerState<_SharedLikeCounter> {
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
                         onPressed: () =>
-                            _openExternalUrl(context, created.url!),
+                            openExternalUrl(context, created.url!),
                         icon: const Icon(Icons.open_in_new, size: 16),
                         label: const Text('Open the sheet'),
                       ),
@@ -1035,7 +1017,7 @@ class _SharedLikeCounterState extends ConsumerState<_SharedLikeCounter> {
             Align(
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
-                onPressed: () => _openExternalUrl(
+                onPressed: () => openExternalUrl(
                   context,
                   credentials.counterErrorUrl!,
                 ),

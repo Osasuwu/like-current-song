@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from like_spotify.core.types import TrackLink
 from like_spotify.hosts.windows import feedback
 
 
@@ -168,3 +169,117 @@ def test_flash_hearts_leave_the_corners_clear() -> None:
     icon = feedback._make_heart_icon(feedback._ICON_RED)
     assert icon.getpixel((1, 1))[3] == 0
     assert icon.getpixel((32, 40))[:3] == feedback._ICON_RED
+
+
+# ── The notification: a track's name with its link (#343) ───────────────
+
+_LINK = TrackLink(url="https://example.test/trk-42", text="LISTEN HERE")
+_WM_NOTIFY = 1035
+_WM_LBUTTONUP = 0x0202
+
+
+class _PystrayIcon:
+    """The parts of pystray 0.19's Win32 icon a notification goes through:
+    one handler per window message, and a click on the icon itself."""
+
+    def __init__(self) -> None:
+        self.notified: list[str] = []
+        self.icon_clicks = 0
+        self._message_handlers = {1: self._on_stop, _WM_NOTIFY: self._on_notify}
+
+    def _on_stop(self, wparam, lparam) -> None:
+        raise AssertionError("not a notification message")
+
+    def _on_notify(self, wparam, lparam) -> None:
+        if lparam == _WM_LBUTTONUP:
+            self.icon_clicks += 1
+
+    def notify(self, message: str, title: str) -> None:
+        self.notified.append(message)
+
+    def shell_sends(self, lparam: int) -> None:
+        self._message_handlers[_WM_NOTIFY](0, lparam)
+
+
+@pytest.fixture
+def opened(monkeypatch) -> list[str]:
+    """The pages opened. Threads run inline, and the flash is left out."""
+
+    class _Inline:
+        def __init__(self, target, args=(), daemon=None) -> None:
+            self._run = lambda: target(*args)
+
+        def start(self) -> None:
+            self._run()
+
+    monkeypatch.setattr(feedback.threading, "Thread", _Inline)
+    monkeypatch.setattr(feedback.TrayFeedback, "_flash", lambda self, success: None)
+    return []
+
+
+def _attached(icon, opened: list[str]) -> feedback.TrayFeedback:
+    fb = feedback.TrayFeedback(
+        "ctrl+alt+l", player=lambda _tone: None, opener=opened.append
+    )
+    fb.attach(icon)
+    return fb
+
+
+def test_clicking_a_track_notification_opens_its_page(opened) -> None:
+    icon = _PystrayIcon()
+    fb = _attached(icon, opened)
+
+    fb(True, "Liked", "Song — Artist", link=_LINK)
+    assert icon.notified == ["Song — Artist\nLISTEN HERE: click here"]
+
+    icon.shell_sends(feedback._NIN_BALLOONUSERCLICK)
+    assert opened == ["https://example.test/trk-42"]
+
+
+def test_a_later_notification_without_a_track_opens_nothing(opened) -> None:
+    icon = _PystrayIcon()
+    fb = _attached(icon, opened)
+
+    fb(True, "Liked", "Song — Artist", link=_LINK)
+    fb(False, "Nothing playing", "")
+    icon.shell_sends(feedback._NIN_BALLOONUSERCLICK)
+
+    assert icon.notified[-1] == "Nothing playing"
+    assert opened == []
+
+
+def test_a_click_on_the_icon_still_reaches_pystray(opened) -> None:
+    icon = _PystrayIcon()
+    fb = _attached(icon, opened)
+    fb(True, "Liked", "Song — Artist", link=_LINK)
+
+    icon.shell_sends(_WM_LBUTTONUP)
+
+    assert icon.icon_clicks == 1
+    assert opened == []
+
+
+def test_the_address_is_shown_where_a_click_cannot_be_heard(opened) -> None:
+    class _OtherIcon:
+        def __init__(self) -> None:
+            self.notified: list[str] = []
+
+        def notify(self, message: str, title: str) -> None:
+            self.notified.append(message)
+
+    icon = _OtherIcon()
+    _attached(icon, opened)(True, "Liked", "Song — Artist", link=_LINK)
+
+    assert icon.notified == [
+        "Song — Artist\nLISTEN HERE: https://example.test/trk-42"
+    ]
+
+
+@pytest.mark.parametrize("letter", ["a", "\N{MUSICAL SYMBOL G CLEF}"])
+def test_a_long_message_is_cut_to_the_balloon_and_keeps_its_link(letter) -> None:
+    text = feedback._balloon_text(letter * 400, "LISTEN HERE: click here")
+
+    assert text.endswith("…\nLISTEN HERE: click here")
+    # 256 UTF-16 units is `szInfo`, terminator included. A clef takes two, so
+    # it can leave one unused.
+    assert 254 <= len(text.encode("utf-16-le")) // 2 <= 255

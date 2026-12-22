@@ -107,6 +107,52 @@ void main() {
     });
   });
 
+  test('every line that names a Spotify track or its artists carries the '
+      "track's page (#343)", () async {
+    const page = 'https://example.test/trk-42';
+    const cooldown = LikeResult(
+      trackId: 'trk-42',
+      trackName: 'Test Song',
+      trackUrl: page,
+      trackLiked: false,
+      skippedCooldown: true,
+    );
+    const liked = LikeResult(
+      trackId: 'trk-42',
+      trackName: 'Test Song',
+      trackUrl: page,
+      trackLiked: true,
+      removedFromArchive: true,
+      addedToBest: true,
+      addedToLikePlaylist: true,
+      partialFailureMessage: 'half of it failed',
+      followedArtistNames: <String>['Artist One'],
+    );
+    await start();
+
+    for (final result in <LikeResult>[cooldown, liked]) {
+      when(() => harness.spotify.likeCurrentTrack())
+          .thenAnswer((_) async => result);
+      await controller.likeCurrentTrackNow();
+    }
+
+    final lines = loggedLines();
+    final naming = lines.where(
+      (log) =>
+          log.targetId == 'Test Song' ||
+          log.message.contains('Test Song') ||
+          log.message.contains('Artist One'),
+    );
+    // Cooldown, liked, added to the playlist, the failed half, followed.
+    expect(naming, hasLength(5));
+    expect(naming.map((log) => log.trackUrl).toSet(), <String>{page});
+    // A line that names no track offers no link.
+    expect(
+      lines.where((log) => !naming.contains(log)).map((log) => log.trackUrl),
+      <String?>[null, null],
+    );
+  });
+
   group('saveRuleConfig', () {
     test('refuses a playlist destination with no playlist name', () async {
       await start();

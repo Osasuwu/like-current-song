@@ -1,7 +1,9 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:like_spotify_mobile_app/domain/entities/app_log.dart';
 import 'package:like_spotify_mobile_app/presentation/screens/logs_screen.dart';
 
+import '../../helpers/launched_urls.dart';
 import '../../helpers/screen_harness.dart';
 
 void main() {
@@ -64,6 +66,41 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('shows the logo and link on the lines that name a Spotify '
+        'track, white on a dark theme (#343)', (tester) async {
+      final launched = captureLaunchedUrls();
+      final at = DateTime.utc(2026, 9, 22, 10);
+      await tester.pumpWidget(
+        hostScreen(
+          Theme(
+            data: ThemeData(brightness: Brightness.dark),
+            child: const LogsScreen(),
+          ),
+          logs: <AppLog>[
+            AppLog(
+              at: at,
+              actionType: 'like_track',
+              targetId: 'Test Song',
+              trackUrl: 'https://example.test/trk-42',
+              result: LogResult.success,
+              message: 'Liked: Test Song',
+            ),
+            AppLog(at: at, actionType: 'service_toggle', message: 'Service on'),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Service on'), findsOneWidget);
+      expect(
+        find.image(const AssetImage('assets/spotify/logo-white.png')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('LISTEN ON SPOTIFY'));
+      await tester.pumpAndSettle();
+      expect(launched, <String>['https://example.test/trk-42']);
     });
   });
 }

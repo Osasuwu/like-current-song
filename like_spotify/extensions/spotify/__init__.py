@@ -24,13 +24,19 @@ import requests
 
 from like_spotify.core.errors import AuthError, RateLimited, TransientError
 from like_spotify.core.music_provider import MusicProvider
-from like_spotify.core.types import CurrentTrack
+from like_spotify.core.types import CurrentTrack, TrackLink
 
 DOMAIN = "spotify"
 
 AUTH_URL = "https://accounts.spotify.com/authorize"
 TOKEN_URL = "https://accounts.spotify.com/api/token"
 API_BASE = "https://api.spotify.com/v1"
+
+#: Spotify Developer Policy II.4 (#343): a track's name comes with a link to
+#: the track on Spotify. The wording is one of those Spotify's branding
+#: guidelines allow; the phone's `SpotifyAttribution` widget uses it too.
+TRACK_PAGE = "https://open.spotify.com/track"
+LINK_TEXT = "LISTEN ON SPOTIFY"
 
 REDIRECT_PORT = 8793
 REDIRECT_URI = f"http://127.0.0.1:{REDIRECT_PORT}/callback"
@@ -498,6 +504,7 @@ class SpotifyMusicProvider(MusicProvider):
             title=item.get("name", ""),
             artists=tuple(a["name"] for a in item.get("artists", []) if a.get("name")),
             artist_ids=tuple(a["id"] for a in item.get("artists", []) if a.get("id")),
+            link=TrackLink(url=f"{TRACK_PAGE}/{item['id']}", text=LINK_TEXT),
             album=(item.get("album") or {}).get("name"),
         )
 

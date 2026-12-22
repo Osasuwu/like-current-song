@@ -31,3 +31,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # Spotify's logo files, added by hand: assets/spotify/README.md (#343).
+    - assets/spotify/
