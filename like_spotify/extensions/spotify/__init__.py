@@ -22,7 +22,7 @@ from pathlib import Path
 
 import requests
 
-from like_spotify.core.errors import AuthError, RateLimited, TransientError
+from like_spotify.core.errors import AuthError, RateLimited, SignInEnded, TransientError
 from like_spotify.core.music_provider import MusicProvider
 from like_spotify.core.types import CurrentTrack, TrackLink
 
@@ -182,6 +182,18 @@ def grant_declined_message(features, reason: str) -> str:
 # to the legacy endpoints.
 LIBRARY_FALLBACK_STATUSES = frozenset({403, 404})
 
+#: The key that takes the tokens' place in the token file once Spotify has
+#: ended the sign-in (#344). The file stays: one that is gone reads as a
+#: disconnect, which deletes the user's data.
+SIGN_IN_ENDED = "sign_in_ended"
+
+#: Spotify ends every sign-in six months after it was made (since 2026-07-20),
+#: and one whose access the user removed on their Spotify account page.
+SIGN_IN_ENDED_MESSAGE = (
+    "Spotify has ended your sign-in, as it does six months after each one. "
+    "Sign in again: Settings, then Connect. Your like counts are kept."
+)
+
 #: Next to the token file: how many times Spotify was disconnected here, as a
 #: bare integer (#340). Holds no Spotify data. A provider, a tray or a one-shot
 #: like that saw another count when it began belongs to an earlier session,
@@ -329,6 +341,11 @@ class SpotifyMusicProvider(MusicProvider):
         return bool(self._tokens.get("access_token"))
 
     @property
+    def sign_in_ended(self) -> bool:
+        """Whether Spotify ended this sign-in, and none has been made since."""
+        return bool(self._tokens.get(SIGN_IN_ENDED))
+
+    @property
     def granted_scopes(self) -> frozenset[str] | None:
         """The scopes this sign-in holds, or None for one from before #322
         that has not been refreshed since (it holds the old full set)."""
@@ -443,6 +460,14 @@ class SpotifyMusicProvider(MusicProvider):
         with self._lock:
             if self._disconnected_locked():
                 raise self._drop_session_locked()
+            if self.sign_in_ended:
+                # Signed in again since, in the Settings window or another
+                # process: its tokens are in the file by now. Maybe to another
+                # account, so the user id is asked again.
+                self._tokens = _load_tokens(self._token_path)
+                self._user_id_cache = None
+            if self.sign_in_ended:
+                raise SignInEnded(SIGN_IN_ENDED_MESSAGE)
             if not self._tokens.get("refresh_token") and not self._tokens.get("access_token"):
                 raise AuthError("not authenticated; run `like-current-song --setup` first")
             if time.time() > self._tokens.get("expires_at", 0) - 60:
@@ -450,15 +475,19 @@ class SpotifyMusicProvider(MusicProvider):
             return self._tokens["access_token"]
 
     def _refresh_locked(self) -> None:
+        refused = self._tokens["refresh_token"]
         r = requests.post(
             TOKEN_URL,
             data={
                 "grant_type": "refresh_token",
-                "refresh_token": self._tokens["refresh_token"],
+                "refresh_token": refused,
                 "client_id": self._client_id,
             },
             timeout=10,
         )
+        if r.status_code == 400 and _oauth_error(r) == "invalid_grant":
+            self._refresh_refused_locked(refused)
+            return
         if r.status_code in (400, 401):
             raise AuthError(f"refresh rejected ({r.status_code}): {r.text}")
         if r.status_code >= 500:
@@ -484,6 +513,29 @@ class SpotifyMusicProvider(MusicProvider):
             _save_tokens(self._token_path, self._tokens, must_exist=self._loaded_from_file)
         except FileNotFoundError:
             raise self._drop_session_locked() from None
+
+    def _refresh_refused_locked(self, refused: str) -> None:
+        """Spotify says the refresh token *refused* is no longer good (#344).
+
+        Another process (the Settings window, a one-shot like) may have
+        replaced it: Spotify can hand out a new one on every refresh. Then the
+        file holds the newer one, and that is used. Otherwise the sign-in is
+        over: the tokens go, here and in the file, and nothing else does.
+        """
+        if self._disconnected_locked():
+            raise self._drop_session_locked()
+        stored = _load_tokens(self._token_path)
+        if stored.get("refresh_token") not in (None, refused):
+            self._tokens = stored
+            if time.time() > stored.get("expires_at", 0) - 60:
+                self._refresh_locked()
+            return
+        self._tokens = {SIGN_IN_ENDED: True}
+        try:
+            _save_tokens(self._token_path, self._tokens, must_exist=self._loaded_from_file)
+        except FileNotFoundError:
+            raise self._drop_session_locked() from None
+        raise SignInEnded(SIGN_IN_ENDED_MESSAGE)
 
     def _get_currently_playing_sync(self) -> CurrentTrack | None:
         token = self._access_token()
@@ -763,6 +815,15 @@ def _save_tokens(path: Path, tokens: dict, *, must_exist: bool = False) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(data, encoding="utf-8")
+
+
+def _oauth_error(r: requests.Response) -> str | None:
+    """The OAuth `error` code of a refused token request, if it has one."""
+    try:
+        body = r.json()
+    except ValueError:
+        return None
+    return body.get("error") if isinstance(body, dict) else None
 
 
 def _augment_tokens(payload: dict) -> dict:

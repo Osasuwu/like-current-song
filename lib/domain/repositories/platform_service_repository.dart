@@ -6,6 +6,13 @@ import '../entities/trigger_config.dart';
 import '../entities/triple_tap_status.dart';
 import '../entities/undo_window.dart';
 
+/// What `readSpotifyTokens` answers.
+typedef NativeSpotifyTokens = ({
+  String accessToken,
+  String refreshToken,
+  int expiresAtEpochSec,
+});
+
 abstract class PlatformServiceRepository {
   Future<void> startForegroundListener();
   Future<void> stopForegroundListener();
@@ -86,6 +93,16 @@ abstract class PlatformServiceRepository {
     required int expiresAtEpochSec,
     required String clientId,
   });
+
+  /// The Spotify tokens the native side holds, or null when it has none (or
+  /// cannot say). It refreshes them in the background, and Spotify may hand
+  /// out a new refresh token each time, so they can be newer than Dart's.
+  Future<NativeSpotifyTokens?> readSpotifyTokens();
+
+  /// Tells the native side that Spotify ended the sign-in (#344): its tokens
+  /// go and its notification asks to sign in again. Nothing else is deleted;
+  /// that is [purgeSpotifyData], for a disconnect the user asked for.
+  Future<void> endSpotifySignIn();
 
   /// Drops the Spotify user id the native side remembers.
   ///

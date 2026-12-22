@@ -20,3 +20,11 @@ class UserActionRequired(Exception):
     failure or only the log does. It lives in `core` so that decision costs
     no import of any concrete extension.
     """
+
+
+class SignInEnded(AuthError, UserActionRequired):
+    """The service ended the sign-in itself; only signing in again helps.
+
+    Not a disconnect: the user did not ask for one, so nothing of theirs is
+    deleted (#344).
+    """

@@ -10,6 +10,10 @@ class AppConstants {
   /// dashboard.
   static const spotifyRedirectUri = 'likespotify://auth-callback';
 
+  /// The action type of the background half's log line that Spotify ended the
+  /// sign-in; `SpotifySignIn.ACTION_TYPE` in Kotlin.
+  static const spotifySignInEndedAction = 'spotify_sign_in_ended';
+
   /// The end-user terms (`docs/terms.html`), shown and accepted before the
   /// first Spotify sign-in (#324, Spotify Developer Terms V.11).
   static const termsUrl =
