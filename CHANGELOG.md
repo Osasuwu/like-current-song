@@ -38,13 +38,10 @@ you sign in from its Settings window.
   on a feature that needs a new Spotify permission (#322) is such a
   sign-in, and the feature stays off until the terms are accepted.
 
-### Fixed
+### Changed
 
 - Windows: a notification longer than Windows allows is cut to fit. It used not
   to appear at all.
-
-### Changed
-
 - Desktop: like counts in the Google Sheet now expire 180 days after a
   track's last like (an artist's tracks: 180 days after each was recorded).
   An expired row keeps only its date; the track's next like starts its count
