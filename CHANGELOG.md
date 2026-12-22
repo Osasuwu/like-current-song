@@ -13,6 +13,12 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-22
+
+What Spotify's Developer Terms ask of every app from 2027-01-07: counts that
+expire, a disconnect that deletes your Spotify data, fewer permissions at
+sign-in, and terms you accept before it.
+
 ### Added
 
 - **Android and desktop: you accept the Terms of Service before signing in
@@ -111,6 +117,9 @@ you sign in from its Settings window.
   stays off until Spotify grants them, and declining leaves it off and says
   why. The granted set is kept in `spotify_token.json`; a sign-in from an
   earlier version keeps working with no new sign-in.
+- The privacy policy has a section on cookies (there are none), and the README
+  and the home page link the policy and the terms before the install steps, as
+  the Spotify Developer Terms ask (V.12).
 
 ## [1.6.0] - 2026-12-03
 
@@ -1315,7 +1324,8 @@ First tagged release.
   via `trigger.feedback_volume` in `~/.like_spotify/config.json`.
 - Matching Android feedback-volume setting in the Trigger configuration screen.
 
-[Unreleased]: https://github.com/Osasuwu/like-current-song/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/Osasuwu/like-current-song/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/Osasuwu/like-current-song/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Osasuwu/like-current-song/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/Osasuwu/like-current-song/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Osasuwu/like-current-song/compare/v1.4.0...v1.5.0

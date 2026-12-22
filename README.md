@@ -58,6 +58,10 @@ Several desktop hotkey tools can like the current Spotify song. We haven't found
 
 ## Quick start
 
+Before you install, read the
+[privacy policy](https://osasuwu.github.io/like-current-song/privacy.html) and the
+[terms](https://osasuwu.github.io/like-current-song/terms.html).
+
 ### 1. Spotify Developer App
 
 *Only if you use Spotify.* For YouTube Music, skip this step — on Android it
