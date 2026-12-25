@@ -58,6 +58,10 @@ from like_spotify.extensions.like_cooldown import (
     DEFAULT_MINUTES as DEFAULT_LIKE_COOLDOWN_MINUTES,
     build_like_cooldown,
 )
+from like_spotify.extensions.min_duration import (
+    DEFAULT_MIN_SECONDS as DEFAULT_MIN_DURATION_SECONDS,
+    PRE_LIKE_ACTION as make_min_duration_action,
+)
 from like_spotify.extensions.promote_to_best import (
     POST_LIKE_ACTION as make_promote_to_best_action,
 )
@@ -278,6 +282,37 @@ def _build_like_cooldown_actions(
         return None, None
 
 
+def _build_min_duration_actions(
+    cfg: dict, _storage: Storage | None
+) -> tuple[PreLikeAction | None, PostLikeAction | None]:
+    """Build the opt-in minimum-duration gate (#73).
+
+    Off unless `actions.min_duration.enabled` is truthy;
+    `actions.min_duration.min_seconds` sets the threshold (default 30).
+    A missing or `enabled: false` block builds nothing, so an existing
+    config gains no new rule on upgrade. Hand-built rather than left to
+    manifest discovery because discovery builds an action when its block is
+    missing; this rule has to be opt-in.
+    """
+    nested = cfg.get("actions") if isinstance(cfg.get("actions"), dict) else {}
+    duration_cfg = (
+        nested.get("min_duration")
+        if isinstance(nested.get("min_duration"), dict)
+        else {}
+    )
+    if not duration_cfg.get("enabled", False):
+        return None, None
+    try:
+        gate = make_min_duration_action(
+            min_seconds=int(
+                duration_cfg.get("min_seconds", DEFAULT_MIN_DURATION_SECONDS)
+            )
+        )
+    except Exception:
+        return None, None
+    return gate, None
+
+
 def _build_archive_remove_actions(
     cfg: dict, _storage: Storage | None
 ) -> tuple[PreLikeAction | None, PostLikeAction | None]:
@@ -352,6 +387,7 @@ def _build_follow_artist_actions(
 # its manifest is found by `_extensions` and it is appended after these (#144).
 _ACTION_EXTENSION_BUILDERS: list[tuple[str, _ActionChainBuilder]] = [
     ("like_cooldown", _build_like_cooldown_actions),
+    ("min_duration", _build_min_duration_actions),
     ("archive_remove", _build_archive_remove_actions),
     ("promote_to_best", _build_promote_to_best_actions),
     ("follow_artist", _build_follow_artist_actions),

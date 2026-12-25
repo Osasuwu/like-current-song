@@ -484,6 +484,7 @@ def test_shipped_action_extensions_are_built_once_by_their_own_builders(cfg_dir,
     monkeypatch.setattr(_extensions, "_NOTED", set())
     cfg = {
         "actions": {
+            "min_duration": {"enabled": True, "min_seconds": 45},
             "archive_remove": {"playlist_name": "Archive"},
             "promote_to_best": {"playlist_name": "Best"},
             "follow_artist": {},
@@ -492,7 +493,7 @@ def test_shipped_action_extensions_are_built_once_by_their_own_builders(cfg_dir,
 
     pre, post = _common.build_action_chains(cfg, object())
 
-    assert [type(a).__name__ for a in pre] == ["LikeCooldownGate"]
+    assert [type(a).__name__ for a in pre] == ["LikeCooldownGate", "MinDurationGate"]
     assert [type(a).__name__ for a in post] == [
         "LikeCooldownRecorder",
         "ArchiveRemoveAction",

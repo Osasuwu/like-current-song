@@ -60,6 +60,7 @@ class CurrentTrack:
     artist_ids: tuple[str, ...] = ()  # opaque to host; PostLikeActions use them
     album: str | None = None
     link: "TrackLink | None" = None  # page on the service (url + the service's link text), shown next to the name (#343)
+    duration_ms: int | None = None   # length in ms when the provider reports it; None otherwise (#73)
 
 @dataclass
 class LikeContext:

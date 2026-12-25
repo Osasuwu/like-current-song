@@ -1,0 +1,10 @@
+{
+  "domain": "min_duration",
+  "extension_point": "pre_like_action",
+  "name": "Minimum Duration",
+  "description": "Skips likes on tracks shorter than a configurable length (default 30 seconds), so an accidental press on an interlude or jingle is not counted. Off by default; opt in from config.json.",
+  "codeowners": ["@Osasuwu"],
+  "requirements": [],
+  "documentation": "https://github.com/Osasuwu/like-current-song/tree/main/like_spotify/extensions/min_duration",
+  "stage": "stable"
+}

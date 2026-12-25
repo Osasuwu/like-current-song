@@ -16,11 +16,11 @@ At your computer, a **global keyboard shortcut** does the same thing: press `Ctr
 - **Windows**: a tray app with a global hotkey to like the current track, plus a second hotkey that discards it: out of your playlists, and a dislike on YouTube Music. Spotify, or YouTube Music in beta.
 - **macOS / Linux**: a `like-current-song like-once` command you can bind to any shortcut — in your OS settings, Raycast, skhd, or similar.
 - **Two music services, neither required**: Spotify and YouTube Music. On Android, YouTube Music needs no Google sign-in; on Windows it is in beta. If you use both, Android can send each like to whichever one is actually playing.
-- **Beyond "like"** (optional rules): remove the track from a Discover Weekly archive playlist, promote it to a "best" playlist after you like it N times across devices, and auto-follow an artist after N liked tracks. The counts live in a Google Sheet you own, so your phone and computer see the same numbers.
+- **Beyond "like"** (optional rules): remove the track from a Discover Weekly archive playlist, promote it to a "best" playlist after you like it N times across devices, and auto-follow an artist after N liked tracks. Two local pre-like rules can also skip a press: a repeat like inside a cooldown window (on by default) and very short tracks such as interludes (off by default). The counts live in a Google Sheet you own, so your phone and computer see the same numbers.
 
 Open source (MIT). It talks to your music service through that service's official API, using a developer app you create yourself. There's no UI scraping, and your tokens stay on your devices.
 
-For developers: the desktop side is a **pluggable framework** with five extension points (`Trigger`, `MusicProvider`, `Storage`, `PreLikeAction`, `PostLikeAction`). Nine extensions ship across those five seams, plus one skeleton, each a folder under `like_spotify/extensions/` with a `manifest.json` describing it. Hosts discover them from those manifests at startup, so adding one is a new folder, with no edit to the host code (a wheel install also needs its manifest listed in `pyproject.toml`). See [CONTRIBUTING.md](CONTRIBUTING.md).
+For developers: the desktop side is a **pluggable framework** with five extension points (`Trigger`, `MusicProvider`, `Storage`, `PreLikeAction`, `PostLikeAction`). Ten extensions ship across those five seams, plus one skeleton, each a folder under `like_spotify/extensions/` with a `manifest.json` describing it. Hosts discover them from those manifests at startup, so adding one is a new folder, with no edit to the host code (a wheel install also needs its manifest listed in `pyproject.toml`). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it works
 
@@ -626,14 +626,14 @@ Android (Flutter + Kotlin)            Desktop (Python framework)
 
 The desktop side names those seams as five ABCs in `like_spotify/core/`:
 `Trigger`, `MusicProvider`, `Storage`, `PreLikeAction` and `PostLikeAction`.
-Nine extensions ship against them, plus one skeleton:
+Ten extensions ship against them, plus one skeleton:
 
 | Seam | Ships today |
 |---|---|
 | `Trigger` | `tray_hotkey_trigger`, `one_shot_cli_trigger` |
 | `MusicProvider` | `spotify`, `ytmusic` (beta) |
 | `Storage` | `google_sheets_storage` |
-| `PreLikeAction` | `like_cooldown` |
+| `PreLikeAction` | `like_cooldown`, `min_duration` (opt-in) |
 | `PostLikeAction` | `archive_remove`, `promote_to_best`, `follow_artist` |
 
 `volume_button_trigger` is in the tree as well, but it is a skeleton: the
@@ -655,12 +655,13 @@ stage. Nothing in `core/` or the pipeline knows the names above.
   background worker
 - `like_spotify/` — Python desktop package: `core/` (the five ABCs and the
   pipeline), `hosts/` (tray runtime, setup wizard, settings window),
-  `extensions/` (the ten above), `samples/` (alt-flavor examples)
+  `extensions/` (the eleven above), `samples/` (alt-flavor examples)
 
 ## Configuration
 
-Every desktop setting below except the token files can be changed in the
-settings window (`like-current-song --settings`, or **Settings…** in the tray menu).
+Every desktop setting below except the token files and the opt-in
+`actions.min_duration` rule can be changed in the settings window
+(`like-current-song --settings`, or **Settings…** in the tray menu).
 
 | Setting | Android | Desktop |
 |---------|---------|---------|
@@ -679,6 +680,7 @@ settings window (`like-current-song --settings`, or **Settings…** in the tray 
 | Storage backend | Blank spreadsheet ID = counts stay on the device | `~/.like_spotify/config.json` → `storage.backend` (`sheets` / `none`) |
 | Counter Google tokens | `FlutterSecureStorage` (refreshed automatically) | `~/.like_spotify/google_token.json` (refreshed automatically) |
 | Best / follow | In-app UI | `~/.like_spotify/config.json` → `actions.{promote_to_best,follow_artist}` |
+| Skip short tracks | n/a | `~/.like_spotify/config.json` → `actions.min_duration` (`enabled`, `min_seconds`, default 30; off by default, config file only) |
 
 ## Project status
 
