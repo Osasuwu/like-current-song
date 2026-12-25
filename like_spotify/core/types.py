@@ -30,6 +30,9 @@ class CurrentTrack:
     # Set by a provider whose service asks for a link next to a track's name
     # (Spotify Developer Policy II.4); None shows the name alone.
     link: TrackLink | None = None
+    # Length of the track in milliseconds when the provider reports it; None
+    # when it does not (the `min_duration` pre-like rule leaves those alone).
+    duration_ms: int | None = None
 
 
 @dataclass

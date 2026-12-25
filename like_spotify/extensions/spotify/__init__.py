@@ -550,6 +550,7 @@ class SpotifyMusicProvider(MusicProvider):
         item = r.json().get("item")
         if not item:
             return None
+        duration_ms = item.get("duration_ms")
         return CurrentTrack(
             provider=DOMAIN,
             provider_track_id=item["id"],
@@ -558,6 +559,7 @@ class SpotifyMusicProvider(MusicProvider):
             artist_ids=tuple(a["id"] for a in item.get("artists", []) if a.get("id")),
             link=TrackLink(url=f"{TRACK_PAGE}/{item['id']}", text=LINK_TEXT),
             album=(item.get("album") or {}).get("name"),
+            duration_ms=duration_ms if isinstance(duration_ms, int) else None,
         )
 
     def _write_library(self, request, uri: str, legacy_call) -> None:

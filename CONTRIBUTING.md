@@ -29,7 +29,8 @@ like_spotify/
 │   ├── one_shot_cli_trigger/     # Per-invocation trigger (every OS).
 │   ├── volume_button_trigger/    # Volume-key trigger (skeleton, #74).
 │   ├── google_sheets_storage/    # Counter kept in a sheet you own.
-│   ├── like_cooldown/            # PreLikeAction.
+│   ├── like_cooldown/            # PreLikeAction: repeat-like cooldown.
+│   ├── min_duration/             # PreLikeAction: skip very short tracks (opt-in).
 │   ├── archive_remove/           # PostLikeAction.
 │   ├── promote_to_best/          # PostLikeAction.
 │   └── follow_artist/            # PostLikeAction (needs Storage).
@@ -404,15 +405,27 @@ proceeds. **Independence is the contract** — if you need a hard veto
 that survives a raise, raise from inside `run` and the host will catch
 it; but plan around that as the rare case.
 
-**Existing impl**: `like_cooldown` — ignores a repeat like on the same
-track within a configurable window (10 minutes by default), local-only,
-no `Storage` round-trip. It is the one this seam ships, so it is also
-the shortest thing to read before writing your own.
+**Existing impls**:
 
-**Wanted next** (good-first-PR): a rule keyed on position rather than
-history — "skip likes on tracks shorter than 30s", or "skip in the first
-10s of a track, probably a misclick on the previous one". Either is
-about fifty lines.
+- `like_cooldown` — ignores a repeat like on the same track within a
+  configurable window (10 minutes by default), local-only, no `Storage`
+  round-trip. It keys on like *history*.
+- `min_duration` — skips likes on tracks shorter than a configurable
+  length (30 seconds by default), so an accidental press on an interlude
+  or jingle is not counted. It keys on the track's own duration
+  (`CurrentTrack.duration_ms`), not on history, and is **off by default**:
+  enable it in `config.json` with
+  `"actions": {"min_duration": {"enabled": true, "min_seconds": 30}}`.
+  A provider that reports no duration (YouTube Music today) is left
+  alone.
+
+Both are about fifty lines and are the shortest things to read before
+writing your own; `min_duration` is the minimal single-gate rule.
+
+**Wanted next**: a grace-window rule — skip a press in the first N
+seconds of a track, probably a misclick on the previous one. It needs a
+playback position (`progress_ms`) on `CurrentTrack`, which no provider
+reports yet.
 
 ### 5. `PostLikeAction` — react to a successful like
 

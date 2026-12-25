@@ -37,6 +37,7 @@ from like_spotify.core.pipeline import (
 )
 from like_spotify.core.storage import Storage
 from like_spotify.core.types import CurrentTrack, LikeContext, TrackLink
+from like_spotify.extensions.min_duration import MinDurationGate
 
 
 class FakeProvider(MusicProvider):
@@ -422,6 +423,23 @@ async def test_pre_action_returning_false_aborts_like() -> None:
     success, title, _ = fb.calls[0]
     assert success is False
     assert "RecordingPre" in title
+
+
+@pytest.mark.asyncio
+async def test_min_duration_gate_vetoes_the_like_of_a_short_track() -> None:
+    """#73: the real gate wired into the pipeline stops a too-short track
+    before `like` is called."""
+    provider = FakeProvider(track=dataclasses.replace(_track(), duration_ms=12_000))
+    fb = Feedback()
+
+    await Pipeline(
+        provider=provider,
+        feedback=fb,
+        pre_like_actions=[MinDurationGate(min_seconds=30)],
+    ).run_once()
+
+    assert provider.like_calls == []
+    assert fb.calls == [(False, "Skipped by MinDurationGate", "Song — Artist")]
 
 
 @pytest.mark.asyncio

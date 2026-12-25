@@ -486,3 +486,22 @@ def test_the_playing_track_comes_with_its_spotify_page(monkeypatch, tmp_path) ->
     assert track.link == TrackLink(
         url="https://open.spotify.com/track/trk-42", text="LISTEN ON SPOTIFY"
     )
+
+
+def test_the_playing_track_carries_its_duration(monkeypatch, tmp_path) -> None:
+    """The `min_duration` pre-like rule needs the track's length (#73)."""
+    item = {
+        "id": "trk-42",
+        "name": "t",
+        "artists": [{"id": "art-1", "name": "a"}],
+        "duration_ms": 41234,
+    }
+    _record(
+        monkeypatch,
+        "get",
+        lambda url: FakeResponse(status_code=200, json_body={"item": item}),
+    )
+
+    track = _provider(tmp_path)._get_currently_playing_sync()
+
+    assert track.duration_ms == 41234

@@ -17,13 +17,14 @@ from like_spotify.core.types import CurrentTrack, LikeContext
 from like_spotify.hosts import _common
 
 
-def _ctx(track_id: str = "trk-a") -> LikeContext:
+def _ctx(track_id: str = "trk-a", duration_ms: int | None = None) -> LikeContext:
     return LikeContext(
         track=CurrentTrack(
             provider="spotify",
             provider_track_id=track_id,
             title="Song",
             artists=("Artist",),
+            duration_ms=duration_ms,
         )
     )
 
@@ -70,6 +71,51 @@ def test_cooldown_minutes_respected(cooldown_file) -> None:
 
     gate = next(a for a in pre_actions if type(a).__name__ == "LikeCooldownGate")
     assert gate._window_seconds == 30 * 60
+
+
+# ── min_duration: opt-in, off by default (#73) ─────────────────────────
+
+
+def _min_duration_gates(cfg: dict):
+    pre_actions, _post = _common.build_action_chains(cfg, storage=None)
+    return [a for a in pre_actions if type(a).__name__ == "MinDurationGate"]
+
+
+def test_min_duration_is_off_without_its_config_block(cooldown_file) -> None:
+    assert _min_duration_gates({}) == []
+
+
+def test_min_duration_explicitly_disabled_is_not_built(cooldown_file) -> None:
+    cfg = {"actions": {"min_duration": {"enabled": False, "min_seconds": 45}}}
+
+    assert _min_duration_gates(cfg) == []
+
+
+@pytest.mark.asyncio
+async def test_min_duration_builds_with_the_configured_threshold(cooldown_file) -> None:
+    gates = _min_duration_gates(
+        {"actions": {"min_duration": {"enabled": True, "min_seconds": 45}}}
+    )
+
+    assert len(gates) == 1
+    assert await gates[0].run(_ctx(duration_ms=44_999)) is False
+    assert await gates[0].run(_ctx(duration_ms=45_000)) is True
+
+
+@pytest.mark.asyncio
+async def test_min_duration_enabled_uses_the_thirty_second_default(cooldown_file) -> None:
+    gates = _min_duration_gates({"actions": {"min_duration": {"enabled": True}}})
+
+    assert len(gates) == 1
+    assert await gates[0].run(_ctx(duration_ms=29_999)) is False
+    assert await gates[0].run(_ctx(duration_ms=30_000)) is True
+
+
+def test_min_duration_with_an_invalid_threshold_is_not_built(cooldown_file) -> None:
+    cfg = {"actions": {"min_duration": {"enabled": True, "min_seconds": 0}}}
+
+    assert _min_duration_gates(cfg) == []
+
 
 # ── Back-compat: the "best-of" → "best" rename (v1.1.1) ────────────────
 

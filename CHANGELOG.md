@@ -13,6 +13,16 @@ you sign in from its Settings window.
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop: a second built-in pre-like rule, `min_duration`, skips likes on
+  tracks shorter than a configurable length (30 seconds by default) (#73).**
+  It keys on the track's duration rather than like history, so an accidental
+  press on an interlude, jingle or skit is not counted. Off by default; turn
+  it on in `~/.like_spotify/config.json` with
+  `"actions": {"min_duration": {"enabled": true, "min_seconds": 30}}`.
+  Providers that report no track duration (YouTube Music) are left alone.
+
 ## [1.7.0] - 2026-12-22
 
 What Spotify's Developer Terms ask of every app from 2027-01-07: counts that
